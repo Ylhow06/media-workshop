@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 from datetime import datetime
 from urllib.parse import urlparse
@@ -15,6 +16,31 @@ from app.models.api_key import APIKey
 from app.services.encryption_service import decrypt
 from app.services.deepseek_service import get_operation_params, UNSUPPORTED_MESSAGE
 from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg
+
+logger = logging.getLogger(__name__)
+RESULT_RETENTION_SECONDS = 30 * 60  # 结果文件保留 30 分钟
+
+
+def _safe_remove(path: str):
+    """安全删除文件，忽略异常"""
+    try:
+        if path and os.path.isfile(path):
+            os.remove(path)
+            logger.info(f"已删除文件: {path}")
+    except Exception as e:
+        logger.warning(f"删除文件失败 {path}: {e}")
+
+
+async def _schedule_cleanup(ctx, path: str):
+    """入队延迟清理任务（30 分钟后执行）"""
+    try:
+        await ctx['redis'].enqueue_job(
+            'cleanup_result_file', path,
+            _defer_by=RESULT_RETENTION_SECONDS,
+        )
+        logger.info(f"已安排 {RESULT_RETENTION_SECONDS}s 后清理: {path}")
+    except Exception as e:
+        logger.warning(f"安排清理任务失败 {path}: {e}")
 
 
 async def process_media_task(ctx, task_id: str):
@@ -33,6 +59,7 @@ async def process_media_task(ctx, task_id: str):
             task.error_message = "API Key 未配置"
             task.completed_at = datetime.utcnow()
             db.commit()
+            _safe_remove(task.input_path)
             return
 
         api_key = decrypt(api_key_record.encrypted_key)
@@ -56,6 +83,7 @@ async def process_media_task(ctx, task_id: str):
                     task.error_message = f"AI 服务暂时不可用: {str(e)}"
                     task.completed_at = datetime.utcnow()
                     db.commit()
+                    _safe_remove(task.input_path)
                     return
                 await asyncio.sleep(1)
 
@@ -78,6 +106,7 @@ async def process_media_task(ctx, task_id: str):
             task.error_message = str(e)
             task.completed_at = datetime.utcnow()
             db.commit()
+            _safe_remove(task.input_path)
             return
 
         task.ffmpeg_command = " ".join(cmd)
@@ -98,6 +127,13 @@ async def process_media_task(ctx, task_id: str):
         task.completed_at = datetime.utcnow()
         db.commit()
 
+        # 9. 立即删除原始文件
+        _safe_remove(task.input_path)
+
+        # 10. 成功后安排结果文件 30 分钟后自动删除
+        if success:
+            await _schedule_cleanup(ctx, output_path)
+
     except Exception as e:
         # 兜底异常处理
         try:
@@ -113,6 +149,11 @@ async def process_media_task(ctx, task_id: str):
         db.close()
 
 
+async def cleanup_result_file(ctx, file_path: str):
+    """延迟清理结果文件（由 _schedule_cleanup 入队）"""
+    _safe_remove(file_path)
+
+
 # ── arq Worker 配置 ──────────────────────────────────────────────
 
 # 从 REDIS_URL 构建 RedisSettings
@@ -126,6 +167,6 @@ _redis_settings = RedisSettings(
 
 
 class WorkerSettings:
-    functions = [process_media_task]
+    functions = [process_media_task, cleanup_result_file]
     redis_settings = _redis_settings
     max_jobs = settings.FFMPEG_CONCURRENCY  # concurrency = 1，串行处理
