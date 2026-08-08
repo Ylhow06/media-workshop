@@ -1,0 +1,112 @@
+"""测试夹具 — 共享的数据库、客户端、用户等"""
+
+import os
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+from fastapi.testclient import TestClient
+
+# 测试环境变量必须在导入 app 之前设置
+os.environ.setdefault("WECHAT_APPID", "wx_test")
+os.environ.setdefault("WECHAT_SECRET", "test_secret")
+os.environ.setdefault("JWT_SECRET", "test-jwt-secret-for-testing")
+os.environ.setdefault("JWT_EXPIRE_HOURS", "720")
+os.environ.setdefault("API_KEY_ENCRYPTION_SECRET", "test-aes-secret-for-testing-only")
+os.environ.setdefault("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+os.environ.setdefault("UPLOAD_DIR", "./data/uploads")
+os.environ.setdefault("RESULT_DIR", "./data/results")
+os.environ.setdefault("MAX_VIDEO_SIZE_MB", "200")
+os.environ.setdefault("MAX_AUDIO_SIZE_MB", "50")
+os.environ.setdefault("FFMPEG_TIMEOUT_SECONDS", "300")
+os.environ.setdefault("FFMPEG_CONCURRENCY", "1")
+os.environ.setdefault("TASK_POLL_MAX_SECONDS", "300")
+os.environ.setdefault("REDIS_URL", "redis://localhost:6379")
+
+# 使用内存数据库进行测试
+TEST_DATABASE_URL = "sqlite:///:memory:"
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+
+from app.database import Base, get_db
+from app.main import app
+from app.models.user import User
+from app.models.api_key import APIKey
+from app.services.auth_service import create_token
+
+# 创建测试引擎（SQLite 内存数据库，单连接保持表存活）
+test_engine = create_engine(
+    TEST_DATABASE_URL,
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+
+def override_get_db():
+    """测试用的数据库依赖注入"""
+    db = TestSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+# 覆盖 FastAPI 的数据库依赖
+app.dependency_overrides[get_db] = override_get_db
+
+
+@pytest.fixture(autouse=True)
+def setup_db():
+    """每个测试前重建表"""
+    Base.metadata.create_all(bind=test_engine)
+    yield
+    Base.metadata.drop_all(bind=test_engine)
+
+
+@pytest.fixture
+def client():
+    """FastAPI TestClient"""
+    return TestClient(app)
+
+
+@pytest.fixture
+def db_session():
+    """独立的数据库 session"""
+    db = TestSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+@pytest.fixture
+def test_user(db_session):
+    """创建测试用户并返回"""
+    user = User(openid="test_openid_abc123", nickname="测试用户")
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+@pytest.fixture
+def auth_token(test_user):
+    """为测试用户生成有效的 JWT"""
+    return create_token(test_user.openid, test_user.id)
+
+
+@pytest.fixture
+def auth_headers(auth_token):
+    """携带 JWT 的请求头"""
+    return {"Authorization": f"Bearer {auth_token}"}
+
+
+@pytest.fixture
+def test_user_with_api_key(db_session, test_user):
+    """创建已配置 API Key 的测试用户"""
+    from app.services.encryption_service import encrypt
+    encrypted = encrypt("sk-test-key-for-integration-test")
+    apikey = APIKey(user_id=test_user.id, encrypted_key=encrypted)
+    db_session.add(apikey)
+    db_session.commit()
+    return test_user

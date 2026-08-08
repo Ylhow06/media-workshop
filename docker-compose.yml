@@ -33,6 +33,12 @@ services:
       - uploads_data:/data/uploads
       - results_data:/data/results
       - sqlite_data:/app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     ports:
       - "8000:8000"
 
@@ -45,6 +51,8 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+      fastapi:
+        condition: service_started
     env_file:
       - ./backend/.env
     environment:
