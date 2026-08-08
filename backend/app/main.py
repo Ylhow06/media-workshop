@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -6,6 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.database import init_db
 from app.routers import auth, upload, task, api_key, download
 from app.tasks import init_arq_pool, close_arq_pool
+
+logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s | %(message)s")
 
 
 @asynccontextmanager
