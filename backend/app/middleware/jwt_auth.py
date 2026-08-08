@@ -1,9 +1,9 @@
 from fastapi import Depends, HTTPException, Header
 from sqlalchemy.orm import Session
 import jwt
-from app.config import settings
 from app.database import get_db
 from app.models.user import User
+from app.services.auth_service import decode_token
 
 
 async def get_current_user(
@@ -12,7 +12,7 @@ async def get_current_user(
 ) -> User:
     token = authorization.replace("Bearer ", "")
     try:
-        payload = jwt.decode(token, settings.JWT_SECRET, algorithms=["HS256"])
+        payload = decode_token(token)
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="登录已过期")
     except jwt.InvalidTokenError:
