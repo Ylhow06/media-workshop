@@ -1,9 +1,28 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.database import init_db
-from app.routers import auth
 
-app = FastAPI(title="智能媒体工坊 API", version="1.0.0")
+from app.database import init_db
+from app.routers import auth, upload, task, api_key, download
+from app.tasks import init_arq_pool, close_arq_pool
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # 启动时：初始化数据库 + arq 连接池
+    init_db()
+    await init_arq_pool()
+    yield
+    # 关闭时：释放 arq 连接池
+    await close_arq_pool()
+
+
+app = FastAPI(
+    title="智能媒体工坊 API",
+    version="1.0.0",
+    lifespan=lifespan,
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -15,11 +34,10 @@ app.add_middleware(
 
 # 注册路由
 app.include_router(auth.router)
-
-
-@app.on_event("startup")
-def on_startup():
-    init_db()
+app.include_router(upload.router)
+app.include_router(task.router)
+app.include_router(api_key.router)
+app.include_router(download.router)
 
 
 @app.get("/api/health")
