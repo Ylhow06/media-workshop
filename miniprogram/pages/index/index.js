@@ -1,11 +1,13 @@
 // pages/index/index.js
 const app = getApp();
+const constants = require('../../utils/constants');
 
 Page({
   data: {
     filePath: '',
     fileName: '',
     fileSize: '',
+    fileSizeBytes: 0,
     description: '',
     inputFocused: false,
     canSubmit: false,
@@ -26,10 +28,21 @@ Page({
       sourceType: ['album', 'camera'],
       success: (res) => {
         const file = res.tempFiles[0];
+        const isVideo = file.fileType === 'video';
+        const maxSize = isVideo ? constants.MAX_VIDEO_SIZE : constants.MAX_AUDIO_SIZE;
+
+        if (file.size > maxSize) {
+          const label = isVideo ? '视频' : '音频';
+          const limit = isVideo ? '200MB' : '50MB';
+          wx.showToast({ title: `${label}文件不能超过${limit}`, icon: 'none', duration: 2500 });
+          return;
+        }
+
         this.setData({
           filePath: file.tempFilePath,
           fileName: file.name || '未知文件',
-          fileSize: this.formatSize(file.size)
+          fileSize: this.formatSize(file.size),
+          fileSizeBytes: file.size,
         });
         this.checkCanSubmit();
       }
@@ -92,7 +105,7 @@ Page({
     const startTime = Date.now();
     this.setData({ status: 'processing' });
     this.pollTimer = setInterval(async () => {
-      if ((Date.now() - startTime) / 1000 > 300) {
+      if ((Date.now() - startTime) / 1000 > constants.TASK_POLL_MAX_SECONDS) {
         clearInterval(this.pollTimer);
         this.setData({ processing: false, status: 'timeout', statusText: '处理可能超时，请到历史页面查看' });
         return;
@@ -112,7 +125,7 @@ Page({
           this.setData({ processing: false, errorMessage: res.error_message });
         }
       } catch (e) { /* 轮询失败不中断 */ }
-    }, 3000);
+    }, constants.POLL_INTERVAL);
   },
 
   getStageText(res) {
@@ -145,6 +158,7 @@ Page({
   },
 
   formatSize(bytes) {
+    if (!bytes || bytes === 0) return '0 B';
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   },

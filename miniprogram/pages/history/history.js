@@ -15,7 +15,7 @@ Page({
   onShow() { this.loadTasks(true); },
 
   onPullDownRefresh() { this.loadTasks(true).then(() => wx.stopPullDownRefresh()); },
-  onReachBottom() { if (this.data.hasMore) this.loadTasks(); },
+  onReachBottom() { if (this.data.hasMore && !this.data.loading) this.loadTasks(); },
 
   setFilter(e) {
     this.setData({ filter: e.currentTarget.dataset.filter, expandedId: null });
@@ -39,6 +39,16 @@ Page({
     finally { this.setData({ loading: false }); }
   },
 
+  loadMore() {
+    if (this.data.hasMore && !this.data.loading) {
+      this.loadTasks();
+    }
+  },
+
+  goHome() {
+    wx.switchTab({ url: '/pages/index/index' });
+  },
+
   toggleDetail(e) {
     const id = e.currentTarget.dataset.id;
     this.setData({ expandedId: this.data.expandedId === id ? null : id });
@@ -56,7 +66,6 @@ Page({
   },
 
   retryTask(e) {
-    // 跳转首页并填入描述
     wx.switchTab({ url: '/pages/index/index' });
   },
 

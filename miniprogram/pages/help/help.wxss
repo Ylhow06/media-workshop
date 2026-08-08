@@ -1,14 +1,167 @@
-.section { padding: 30rpx; margin: 20rpx; background: var(--card-bg); border-radius: 16rpx; }
-.section-title { font-size: 30rpx; font-weight: bold; margin-bottom: 20rpx; }
-.step { padding: 12rpx 0; font-size: 28rpx; color: var(--text-color); }
-.op-item { padding: 16rpx 0; border-bottom: 1rpx solid var(--border-color); }
-.op-item:last-child { border-bottom: none; }
-.op-name { font-weight: bold; display: block; margin-bottom: 6rpx; }
+/* pages/help/help.wxss */
 
-.faq-item { padding: 20rpx 0; border-bottom: 1rpx solid var(--border-color); }
-.faq-item:last-child { border-bottom: none; }
-.faq-q { display: flex; justify-content: space-between; font-size: 28rpx; }
-.faq-arrow { color: #bbb; }
-.faq-a { margin-top: 12rpx; font-size: 26rpx; color: var(--text-secondary); line-height: 1.6; }
+/* ── 通用区块 ── */
+.section {
+  padding: 30rpx;
+  margin: 20rpx;
+  background: var(--card-bg);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
 
-.contact-btn { margin: 30rpx; }
+.section-title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: var(--text-color);
+  margin-bottom: 20rpx;
+  padding-bottom: 16rpx;
+  border-bottom: 1rpx solid var(--border-light);
+}
+
+/* ── 快速入门步骤 ── */
+.step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.step-item {
+  display: flex;
+  align-items: flex-start;
+  padding: 16rpx 0;
+  gap: 16rpx;
+}
+
+.step-num {
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 50%;
+  background: var(--primary-color);
+  color: #fff;
+  font-size: 24rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.step-text {
+  flex: 1;
+  font-size: 28rpx;
+  color: var(--text-color);
+  line-height: 44rpx;
+}
+
+/* ── 支持的操作 ── */
+.op-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.op-item {
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid var(--border-light);
+}
+
+.op-item:last-child {
+  border-bottom: none;
+}
+
+.op-name {
+  font-weight: 600;
+  font-size: 28rpx;
+  color: var(--primary-color);
+  display: block;
+  margin-bottom: 8rpx;
+}
+
+.op-desc {
+  font-size: 24rpx;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.op-example {
+  display: inline-block;
+  margin-top: 6rpx;
+  font-size: 22rpx;
+  color: var(--primary-color);
+  background: var(--primary-light);
+  padding: 2rpx 12rpx;
+  border-radius: var(--radius-sm);
+}
+
+/* ── FAQ 手风琴 ── */
+.faq-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.faq-item {
+  padding: 24rpx 0;
+  border-bottom: 1rpx solid var(--border-light);
+  transition: all 0.2s ease;
+}
+
+.faq-item:last-child {
+  border-bottom: none;
+}
+
+.faq-q {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 28rpx;
+  color: var(--text-color);
+  font-weight: 500;
+  gap: 16rpx;
+}
+
+.faq-q-text {
+  flex: 1;
+}
+
+.faq-arrow {
+  color: var(--text-muted);
+  font-size: 24rpx;
+  transition: transform 0.25s ease;
+  flex-shrink: 0;
+}
+
+.faq-arrow.open {
+  transform: rotate(180deg);
+}
+
+.faq-a {
+  margin-top: 16rpx;
+  padding: 16rpx 20rpx;
+  font-size: 26rpx;
+  color: var(--text-secondary);
+  line-height: 1.7;
+  background: var(--bg-color);
+  border-radius: var(--radius-sm);
+  animation: fadeIn 0.25s ease;
+}
+
+/* ── 联系客服按钮 ── */
+.contact-btn {
+  margin: 30rpx 20rpx 40rpx;
+  border-radius: var(--radius-lg);
+  font-size: 30rpx;
+  height: 88rpx;
+  line-height: 88rpx;
+  padding: 0;
+  background: var(--primary-color);
+  color: #fff;
+  font-weight: 500;
+  box-shadow: 0 4rpx 12rpx rgba(22, 119, 255, 0.3);
+}
+
+.contact-btn::after {
+  border: none;
+}
+
+.contact-btn:active {
+  opacity: 0.85;
+}

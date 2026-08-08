@@ -1,8 +1,10 @@
 <!-- pages/index/index.wxml -->
 <view class="container">
+  <!-- 上传区 -->
   <view class="upload-card">
-    <view class="upload-area" bindtap="chooseFile">
+    <view class="upload-area hover-scale" bindtap="chooseFile">
       <image wx:if="{{!filePath}}" class="upload-icon" src="/images/upload.png" mode="aspectFit"/>
+      <text wx:if="{{!filePath}}" class="upload-hint">点击上传视频或音频文件</text>
       <block wx:else>
         <text class="filename">{{fileName}}</text>
         <text class="filesize">{{fileSize}}</text>
@@ -11,6 +13,7 @@
     </view>
   </view>
 
+  <!-- 输入区 -->
   <view class="input-card">
     <textarea
       class="task-input"
@@ -21,10 +24,11 @@
       maxlength="200"
     />
     <scroll-view class="tags-scroll" scroll-x wx:if="{{!inputFocused}}">
-      <view class="tag" wx:for="{{tags}}" wx:key="*this" bindtap="selectTag">{{item}}</view>
+      <view class="tag hover-scale" wx:for="{{tags}}" wx:key="*this" bindtap="selectTag" data-tag="{{item}}">{{item}}</view>
     </scroll-view>
   </view>
 
+  <!-- 提交按钮 -->
   <button
     class="submit-btn"
     type="primary"
@@ -35,29 +39,40 @@
     {{processing ? 'AI正在分析任务...' : '开始处理'}}
   </button>
 
+  <!-- 任务状态 -->
   <view class="status-card" wx:if="{{taskId}}">
-    <view class="status-stage">{{statusText}}</view>
-    <view class="result-box" wx:if="{{status === 'success'}}">
-      <text>处理完成</text>
-      <text>{{resultInfo}}</text>
-      <button size="mini" bindtap="downloadResult">下载结果</button>
+    <view class="status-header">
+      <view class="status-dot {{status}}"></view>
+      <text class="status-stage">{{statusText}}</text>
     </view>
+
+    <view class="result-box" wx:if="{{status === 'success'}}">
+      <text class="result-info">{{resultInfo}}</text>
+      <button class="result-download-btn" size="mini" type="primary" bindtap="downloadResult">下载结果</button>
+    </view>
+
     <view class="error-box" wx:if="{{status === 'failed'}}">
-      <text>处理失败：{{errorMessage}}</text>
-      <button size="mini" bindtap="retryTask">重试</button>
+      <text class="error-msg">处理失败：{{errorMessage}}</text>
+      <view class="error-actions">
+        <button size="mini" type="primary" bindtap="retryTask">重试</button>
+      </view>
     </view>
   </view>
 
+  <!-- 特性卡片 -->
   <view class="feature-cards">
-    <view class="feature-item">
+    <view class="feature-item hover-scale">
+      <text class="feature-icon">🤖</text>
       <text class="feature-title">自然语言驱动</text>
       <text class="feature-desc">用日常语言描述需求，AI自动理解并处理</text>
     </view>
-    <view class="feature-item">
+    <view class="feature-item hover-scale">
+      <text class="feature-icon">🔄</text>
       <text class="feature-title">支持多种格式</text>
       <text class="feature-desc">视频、音频多格式支持，自由转换</text>
     </view>
-    <view class="feature-item">
+    <view class="feature-item hover-scale">
+      <text class="feature-icon">🔒</text>
       <text class="feature-title">安全可靠</text>
       <text class="feature-desc">文件处理后自动清理，保护隐私</text>
     </view>

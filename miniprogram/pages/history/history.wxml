@@ -1,17 +1,28 @@
 <!-- pages/history/history.wxml -->
 <view class="container">
+  <!-- 筛选栏 -->
   <view class="filter-bar">
     <view class="filter-item {{filter === 'all' ? 'active' : ''}}" bindtap="setFilter" data-filter="all">全部</view>
     <view class="filter-item {{filter === 'video' ? 'active' : ''}}" bindtap="setFilter" data-filter="video">视频</view>
     <view class="filter-item {{filter === 'audio' ? 'active' : ''}}" bindtap="setFilter" data-filter="audio">音频</view>
   </view>
 
-  <view class="empty" wx:if="{{tasks.length === 0 && !loading}}">
-    <text>还没有处理记录，去首页上传第一个文件试试</text>
+  <!-- 空状态 -->
+  <view class="empty-state" wx:if="{{tasks.length === 0 && !loading}}">
+    <text class="empty-icon">📂</text>
+    <text class="empty-text">还没有处理记录</text>
+    <text class="empty-link" bindtap="goHome">去首页上传第一个文件试试</text>
   </view>
 
+  <!-- 任务列表 -->
   <view class="task-list">
-    <view class="task-item" wx:for="{{tasks}}" wx:key="task_id" bindtap="toggleDetail" data-id="{{item.task_id}}">
+    <view
+      class="task-item fade-in"
+      wx:for="{{tasks}}"
+      wx:key="task_id"
+      bindtap="toggleDetail"
+      data-id="{{item.task_id}}"
+    >
       <view class="task-header">
         <text class="task-name">{{item.original_filename}}</text>
         <text class="task-status status-{{item.status}}">
@@ -23,13 +34,23 @@
         <text>{{item.created_at}}</text>
         <text wx:if="{{item.result_size}}">{{item.result_size}}</text>
       </view>
+
       <!-- 展开详情 -->
       <view class="task-detail" wx:if="{{expandedId === item.task_id}}">
-        <text class="detail-label">操作类型：{{item.operation_type}}</text>
-        <text class="detail-label">AI参数：{{item.ai_params}}</text>
-        <text class="detail-label" wx:if="{{item.ffmpeg_command}}">命令：{{item.ffmpeg_command}}</text>
+        <view class="detail-row">
+          <text class="detail-label">操作类型</text>
+          <text class="detail-value">{{item.operation_type || '—'}}</text>
+        </view>
+        <view class="detail-row">
+          <text class="detail-label">AI参数</text>
+          <text class="detail-value">{{item.ai_params || '—'}}</text>
+        </view>
+        <view class="detail-row" wx:if="{{item.ffmpeg_command}}">
+          <text class="detail-label">FFmpeg命令</text>
+          <text class="detail-value">{{item.ffmpeg_command}}</text>
+        </view>
         <view class="detail-actions">
-          <button wx:if="{{item.status === 'success'}}" size="mini" bindtap="downloadFile" data-id="{{item.task_id}}">下载</button>
+          <button wx:if="{{item.status === 'success'}}" size="mini" type="primary" bindtap="downloadFile" data-id="{{item.task_id}}">下载</button>
           <button wx:if="{{item.status === 'failed'}}" size="mini" bindtap="retryTask" data-id="{{item.task_id}}">重试</button>
           <button size="mini" type="warn" bindtap="deleteTask" data-id="{{item.task_id}}">删除</button>
         </view>
@@ -37,7 +58,10 @@
     </view>
   </view>
 
-  <view class="load-more" wx:if="{{hasMore}}">
-    <text bindtap="loadMore">{{loading ? '加载中...' : '加载更多'}}</text>
+  <!-- 加载更多 -->
+  <view class="load-more" wx:if="{{hasMore || loading}}">
+    <text class="{{loading ? 'load-more-loading' : ''}}" bindtap="loadMore">
+      {{loading ? '加载中...' : '点击加载更多'}}
+    </text>
   </view>
 </view>

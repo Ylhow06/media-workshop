@@ -1,60 +1,242 @@
 /* pages/index/index.wxss */
-.upload-card, .input-card, .status-card, .feature-cards, .submit-btn {
+
+/* ── 上传区 ── */
+.upload-card {
   margin: 20rpx;
 }
+
 .upload-area {
-  border: 2rpx dashed var(--border-color);
-  border-radius: 16rpx;
-  padding: 60rpx;
+  border: 3rpx dashed var(--primary-color);
+  border-radius: var(--radius-lg);
+  padding: 80rpx 40rpx;
   text-align: center;
-  background: var(--card-bg);
+  background: var(--primary-light);
+  transition: all 0.2s ease;
 }
-.upload-icon { width: 80rpx; height: 80rpx; }
-.filename { display: block; color: var(--text-color); font-size: 30rpx; margin-top: 10rpx; }
-.filesize { display: block; color: var(--text-secondary); margin-top: 6rpx; }
-.retry-text { display: block; color: var(--primary-color); margin-top: 10rpx; }
+
+.upload-area:active {
+  background: #D6E8FF;
+  transform: scale(0.98);
+}
+
+.upload-icon {
+  width: 100rpx;
+  height: 100rpx;
+  margin-bottom: 16rpx;
+}
+
+.upload-hint {
+  display: block;
+  font-size: 26rpx;
+  color: var(--text-secondary);
+  margin-top: 12rpx;
+}
+
+.filename {
+  display: block;
+  color: var(--text-color);
+  font-size: 30rpx;
+  font-weight: 500;
+  margin-bottom: 6rpx;
+  word-break: break-all;
+}
+
+.filesize {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 24rpx;
+  margin-bottom: 16rpx;
+}
+
+.retry-text {
+  display: block;
+  color: var(--primary-color);
+  font-size: 24rpx;
+}
+
+/* ── 输入区 ── */
+.input-card {
+  margin: 0 20rpx;
+  background: var(--card-bg);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
 
 .task-input {
-  background: var(--card-bg);
-  border-radius: 16rpx;
   padding: 24rpx;
   min-height: 120rpx;
   width: 100%;
   box-sizing: border-box;
-}
-.tags-scroll { white-space: nowrap; padding: 16rpx 0; }
-.tag {
-  display: inline-block;
-  padding: 10rpx 24rpx;
-  margin-right: 16rpx;
-  background: var(--card-bg);
-  border-radius: 30rpx;
-  border: 1rpx solid var(--border-color);
-  font-size: 24rpx;
+  font-size: 28rpx;
+  line-height: 1.6;
 }
 
+.tags-scroll {
+  white-space: nowrap;
+  padding: 0 24rpx 20rpx;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 10rpx 28rpx;
+  margin-right: 16rpx;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  border-radius: 30rpx;
+  font-size: 24rpx;
+  font-weight: 500;
+  transition: all 0.2s ease;
+}
+
+.tag:active {
+  background: var(--primary-color);
+  color: #fff;
+  transform: scale(0.95);
+}
+
+/* ── 提交按钮 ── */
 .submit-btn {
   margin: 30rpx 20rpx;
-  border-radius: 16rpx;
+  border-radius: var(--radius-lg);
   font-size: 32rpx;
+  font-weight: 500;
+  height: 88rpx;
+  line-height: 88rpx;
+  padding: 0;
+  transition: all 0.2s ease;
+  box-shadow: 0 4rpx 12rpx rgba(22, 119, 255, 0.3);
 }
 
+.submit-btn[disabled] {
+  box-shadow: none;
+  opacity: 0.4;
+}
+
+/* ── 状态卡片 ── */
 .status-card {
+  margin: 20rpx;
   background: var(--card-bg);
-  border-radius: 16rpx;
+  border-radius: var(--radius-lg);
   padding: 30rpx;
+  box-shadow: var(--shadow-sm);
+  animation: fadeIn 0.3s ease;
 }
-.status-stage { font-size: 30rpx; color: var(--primary-color); }
-.result-box, .error-box { margin-top: 20rpx; }
-.error-box { color: #ff4d4f; }
 
-.feature-cards { display: flex; gap: 16rpx; }
+.status-header {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 16rpx;
+}
+
+.status-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: var(--primary-color);
+  animation: pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50%      { opacity: 0.4; transform: scale(0.8); }
+}
+
+.status-dot.success { background: var(--success-color); animation: none; }
+.status-dot.failed  { background: var(--error-color);   animation: none; }
+
+.status-stage {
+  font-size: 28rpx;
+  color: var(--text-color);
+  font-weight: 500;
+}
+
+.status-sub {
+  font-size: 24rpx;
+  color: var(--text-secondary);
+  margin-top: 4rpx;
+  margin-left: 24rpx;
+}
+
+/* 成功结果 */
+.result-box {
+  margin-top: 20rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx solid var(--border-light);
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+}
+
+.result-info {
+  font-size: 26rpx;
+  color: var(--text-secondary);
+}
+
+.result-download-btn {
+  align-self: flex-start;
+}
+
+/* 失败结果 */
+.error-box {
+  margin-top: 20rpx;
+  padding-top: 20rpx;
+  border-top: 1rpx solid var(--border-light);
+}
+
+.error-msg {
+  display: block;
+  font-size: 26rpx;
+  color: var(--error-color);
+  margin-bottom: 16rpx;
+  word-break: break-all;
+}
+
+.error-actions {
+  display: flex;
+  gap: 16rpx;
+}
+
+/* ── 特性卡片 ── */
+.feature-cards {
+  display: flex;
+  gap: 16rpx;
+  margin: 30rpx 20rpx 20rpx;
+}
+
 .feature-item {
   flex: 1;
   background: var(--card-bg);
-  border-radius: 12rpx;
-  padding: 20rpx;
+  border-radius: var(--radius-md);
+  padding: 24rpx 16rpx;
   text-align: center;
+  box-shadow: var(--shadow-sm);
+  transition: transform 0.15s ease;
 }
-.feature-title { display: block; font-size: 26rpx; font-weight: bold; margin-bottom: 8rpx; }
-.feature-desc { display: block; font-size: 22rpx; color: var(--text-secondary); }
+
+.feature-item:active {
+  transform: scale(0.95);
+}
+
+.feature-icon {
+  display: block;
+  font-size: 40rpx;
+  margin-bottom: 10rpx;
+}
+
+.feature-title {
+  display: block;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-color);
+  margin-bottom: 6rpx;
+}
+
+.feature-desc {
+  display: block;
+  font-size: 22rpx;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}

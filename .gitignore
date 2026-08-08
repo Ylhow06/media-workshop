@@ -65,3 +65,6 @@ coverage.xml
 # ===== Node / MiniProgram Build =====
 node_modules/
 miniprogram_npm/
+
+/miniprogram/project.config.json
+/miniprogram/project.private.config.json

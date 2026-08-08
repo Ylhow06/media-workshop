@@ -1,3 +1,6 @@
+// app.js
+const constants = require('./utils/constants');
+
 App({
   onLaunch() {
     // 静默登录
@@ -21,10 +24,9 @@ App({
   },
 
   request(url, method = 'GET', data = {}) {
-    const BASE_URL = 'https://your-domain.com'; // 上线替换，开发时使用 VPS IP
     return new Promise((resolve, reject) => {
       wx.request({
-        url: BASE_URL + url,
+        url: constants.BASE_URL + url,
         method,
         data,
         header: {
@@ -47,6 +49,7 @@ App({
   },
 
   globalData: {
-    token: null
+    token: null,
+    baseUrl: constants.BASE_URL,
   }
 });
