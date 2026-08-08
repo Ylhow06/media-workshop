@@ -20,10 +20,58 @@
   background: rgba(255, 255, 255, 0.2);
 }
 
+/* 头像容器 — 固定尺寸，供透明按钮叠加 */
+.avatar-wrapper {
+  position: relative;
+  width: 100rpx;
+  height: 100rpx;
+  margin-right: 24rpx;
+  flex-shrink: 0;
+}
+
+.avatar-wrapper .avatar {
+  margin-right: 0;
+}
+
+/* 透明覆盖按钮 — 实现 chooseAvatar 功能，不影响头像显示 */
+.avatar-btn-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.avatar-btn-overlay::after {
+  border: none;
+}
+
+.user-text {
+  flex: 1;
+  min-width: 0;
+}
+
 .nickname {
   font-size: 34rpx;
   color: #fff;
   font-weight: 500;
+}
+
+/* 昵称输入框 — 微信原生组件，需显式设置宽度和左对齐 */
+.nickname-input {
+  font-size: 34rpx;
+  color: #fff;
+  font-weight: 500;
+  padding: 0;
+  height: 50rpx;
+  line-height: 50rpx;
+  width: 100%;
 }
 
 .login-hint {
@@ -155,6 +203,16 @@
 .arrow {
   color: var(--text-muted);
   font-size: 32rpx;
+}
+
+/* 退出登录 */
+.logout-item {
+  margin-top: 8rpx;
+  border-top: 8rpx solid var(--bg-color);
+}
+
+.logout-text {
+  color: var(--text-secondary);
 }
 
 .contact-btn {

@@ -10,6 +10,7 @@ class UserInfo(BaseModel):
     """返回给前端的用户简要信息"""
     id: int
     nickname: str | None = None
+    avatar_url: str | None = None
     has_api_key: bool = False
 
     class Config:

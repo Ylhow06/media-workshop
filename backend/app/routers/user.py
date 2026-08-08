@@ -1,0 +1,94 @@
+import os
+import uuid
+
+import aiofiles
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models.user import User
+from app.schemas.auth import UserInfo
+from app.middleware.jwt_auth import get_current_user
+from app.config import settings
+
+router = APIRouter(prefix="/api/user", tags=["用户"])
+
+AVATAR_DIR = os.path.join(settings.UPLOAD_DIR, "avatars")
+ALLOWED_AVATAR_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+
+
+class UpdateNicknameRequest(BaseModel):
+    nickname: str
+
+
+@router.put("/profile", response_model=UserInfo)
+async def update_nickname(
+    req: UpdateNicknameRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """更新用户昵称"""
+    nickname = req.nickname.strip()
+    if not nickname:
+        raise HTTPException(status_code=400, detail="昵称不能为空")
+    if len(nickname) > 64:
+        raise HTTPException(status_code=400, detail="昵称不能超过64个字符")
+
+    user.nickname = nickname
+    db.commit()
+    db.refresh(user)
+
+    return UserInfo(
+        id=user.id,
+        nickname=user.nickname,
+        avatar_url=user.avatar_url,
+    )
+
+
+@router.post("/avatar", response_model=UserInfo)
+async def upload_avatar(
+    avatar: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """上传用户头像"""
+    # 1. 校验扩展名
+    _, ext = os.path.splitext(avatar.filename or "")
+    ext = ext.lower()
+    if ext not in ALLOWED_AVATAR_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"不支持的图片格式: {ext}，支持: {', '.join(sorted(ALLOWED_AVATAR_EXTS))}",
+        )
+
+    # 2. 校验大小（最大 2MB）
+    content = await avatar.read()
+    if len(content) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="头像文件不能超过 2MB")
+
+    # 3. 删除旧头像（释放空间）
+    if user.avatar_url:
+        old_filename = os.path.basename(user.avatar_url)
+        old_path = os.path.join(AVATAR_DIR, old_filename)
+        if os.path.isfile(old_path):
+            os.remove(old_path)
+
+    # 4. 保存新文件
+    os.makedirs(AVATAR_DIR, exist_ok=True)
+    filename = f"{user.id}_{uuid.uuid4().hex}{ext}"
+    filepath = os.path.join(AVATAR_DIR, filename)
+
+    async with aiofiles.open(filepath, "wb") as f:
+        await f.write(content)
+
+    # 5. 更新用户记录
+    user.avatar_url = f"/static/avatars/{filename}"
+    db.commit()
+    db.refresh(user)
+
+    return UserInfo(
+        id=user.id,
+        nickname=user.nickname,
+        avatar_url=user.avatar_url,
+    )

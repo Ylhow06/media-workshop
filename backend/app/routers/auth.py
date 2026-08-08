@@ -47,6 +47,7 @@ async def login(req: LoginRequest, db: Session = Depends(get_db)):
         user=UserInfo(
             id=user.id,
             nickname=user.nickname,
+            avatar_url=user.avatar_url,
             has_api_key=has_api_key,
         ),
     )

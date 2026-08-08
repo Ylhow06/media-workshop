@@ -3,9 +3,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.database import init_db
-from app.routers import auth, upload, task, api_key, download
+from app.config import settings
+from app.routers import auth, upload, task, api_key, download, user
 from app.tasks import init_arq_pool, close_arq_pool
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s | %(message)s")
@@ -41,8 +43,12 @@ app.include_router(upload.router)
 app.include_router(task.router)
 app.include_router(api_key.router)
 app.include_router(download.router)
+app.include_router(user.router)
 
 
 @app.get("/api/health")
 def health():
     return {"status": "ok"}
+
+# 挂载静态文件服务 — 用于头像等静态资源访问（放在最后，避免拦截 API 路由）
+app.mount("/static", StaticFiles(directory=settings.UPLOAD_DIR), name="static")
