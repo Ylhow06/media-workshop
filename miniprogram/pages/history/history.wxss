@@ -157,6 +157,24 @@
   flex: 1;
 }
 
+.meta-size {
+  font-size: 22rpx;
+  color: var(--text-muted);
+}
+
+.cmd-value {
+  font-family: monospace;
+  font-size: 22rpx !important;
+  background: #f5f5f5;
+  padding: 8rpx 12rpx;
+  border-radius: 4rpx;
+  line-height: 1.6;
+}
+
+.error-value {
+  color: var(--error-color) !important;
+}
+
 .detail-actions {
   display: flex;
   gap: 16rpx;

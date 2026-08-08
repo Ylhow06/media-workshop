@@ -6,6 +6,7 @@ class TaskCreate(BaseModel):
     """提交处理任务请求"""
     file_id: str
     description: str
+    original_filename: str = ""
 
 
 class TaskStatusResponse(BaseModel):

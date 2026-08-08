@@ -112,7 +112,8 @@ Page({
       // 2. 提交任务
       const taskRes = await app.request('/api/tasks', 'POST', {
         file_id: uploadRes.file_id,
-        description: this.data.description
+        description: this.data.description,
+        original_filename: this.data.fileName
       });
       this.setData({ taskId: taskRes.task_id, status: 'pending' });
       // 3. 开始轮询

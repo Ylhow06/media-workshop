@@ -32,22 +32,27 @@
       <text class="task-desc">{{item.task_description}}</text>
       <view class="task-meta">
         <text>{{item.created_at}}</text>
-        <text wx:if="{{item.result_size}}">{{item.result_size}}</text>
+        <text class="meta-size">源文件: {{item.fileSizeText || '—'}}</text>
+        <text class="meta-size" wx:if="{{item.resultSizeText}}">结果: {{item.resultSizeText}}</text>
       </view>
 
       <!-- 展开详情 -->
       <view class="task-detail" wx:if="{{expandedId === item.task_id}}">
         <view class="detail-row">
-          <text class="detail-label">操作类型</text>
-          <text class="detail-value">{{item.operation_type || '—'}}</text>
+          <text class="detail-label">源文件大小</text>
+          <text class="detail-value">{{item.fileSizeText}}</text>
         </view>
         <view class="detail-row">
-          <text class="detail-label">AI参数</text>
-          <text class="detail-value">{{item.ai_params || '—'}}</text>
+          <text class="detail-label">操作类型</text>
+          <text class="detail-value">{{item._detail.operation_type || '—'}}</text>
         </view>
-        <view class="detail-row" wx:if="{{item.ffmpeg_command}}">
+        <view class="detail-row" wx:if="{{item._detail.ffmpeg_command}}">
           <text class="detail-label">FFmpeg命令</text>
-          <text class="detail-value">{{item.ffmpeg_command}}</text>
+          <text class="detail-value cmd-value">{{item._detail.ffmpeg_command}}</text>
+        </view>
+        <view class="detail-row" wx:if="{{item._detail.error_message}}">
+          <text class="detail-label">错误信息</text>
+          <text class="detail-value error-value">{{item._detail.error_message}}</text>
         </view>
         <view class="detail-actions">
           <button wx:if="{{item.status === 'success'}}" size="mini" type="primary" bindtap="downloadFile" data-id="{{item.task_id}}">下载</button>

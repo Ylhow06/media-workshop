@@ -20,6 +20,18 @@ from app.schemas.task import (
 from app.middleware.jwt_auth import get_current_user
 from app.tasks import get_arq_pool
 
+
+def _sanitize_ffmpeg(cmd: str | None, input_path: str | None, result_path: str | None) -> str | None:
+    """将 ffmpeg 命令中的实际文件路径替换为 input/output 占位符"""
+    if not cmd:
+        return None
+    if input_path:
+        cmd = cmd.replace(input_path, "input")
+    if result_path:
+        cmd = cmd.replace(result_path, "output")
+    return cmd
+
+
 router = APIRouter(prefix="/api/tasks", tags=["任务管理"])
 
 
@@ -55,7 +67,7 @@ async def create_task(
     task = Task(
         user_id=user.id,
         task_id=task_id,
-        original_filename=matched_file,
+        original_filename=req.original_filename or matched_file,
         file_size=file_size,
         input_path=input_path,
         task_description=req.description,
@@ -155,6 +167,9 @@ async def get_task(
         except json.JSONDecodeError:
             ai_params = task.ai_params
 
+    # 脱敏 ffmpeg 命令，替换文件路径为 input/output
+    display_cmd = _sanitize_ffmpeg(task.ffmpeg_command, task.input_path, task.result_path)
+
     return TaskDetailResponse(
         task_id=task.task_id,
         status=task.status,
@@ -162,7 +177,7 @@ async def get_task(
         task_description=task.task_description,
         operation_type=task.operation_type,
         ai_params=ai_params,
-        ffmpeg_command=task.ffmpeg_command,
+        ffmpeg_command=display_cmd,
         error_message=task.error_message,
         result_size=task.result_size,
         result_expired=False,

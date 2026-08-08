@@ -1,5 +1,6 @@
 // pages/history/history.js
 const app = getApp();
+const { formatSize } = require('../../utils/format');
 
 Page({
   data: {
@@ -30,8 +31,13 @@ Page({
       const res = await app.request(
         `/api/tasks?filter=${this.data.filter}&page=${this.data.page}&page_size=${this.data.pageSize}`
       );
+      const items = res.items.map(t => ({
+        ...t,
+        fileSizeText: formatSize(t.file_size),
+        resultSizeText: t.result_size ? formatSize(t.result_size) : '',
+      }));
       this.setData({
-        tasks: reset ? res.items : [...this.data.tasks, ...res.items],
+        tasks: reset ? items : [...this.data.tasks, ...items],
         hasMore: res.items.length === this.data.pageSize,
         page: this.data.page + 1
       });
@@ -51,7 +57,24 @@ Page({
 
   toggleDetail(e) {
     const id = e.currentTarget.dataset.id;
-    this.setData({ expandedId: this.data.expandedId === id ? null : id });
+    const isExpanding = this.data.expandedId !== id;
+    this.setData({ expandedId: isExpanding ? id : null });
+    if (isExpanding) {
+      this.loadTaskDetail(id);
+    }
+  },
+
+  async loadTaskDetail(taskId) {
+    try {
+      const detail = await app.request('/api/tasks/' + taskId);
+      const tasks = this.data.tasks.map(t => {
+        if (t.task_id === taskId) {
+          return { ...t, _detail: detail };
+        }
+        return t;
+      });
+      this.setData({ tasks });
+    } catch (e) { /* ignore */ }
   },
 
   downloadFile(e) {
