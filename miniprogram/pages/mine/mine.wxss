@@ -237,26 +237,6 @@
   color: var(--text-secondary);
 }
 
-.contact-btn {
-  background: none;
-  padding: 28rpx 30rpx;
-  width: 100%;
-  box-sizing: border-box;
-  text-align: left;
-  font-size: 28rpx;
-  border-radius: 0;
-  border: none;
-  border-bottom: 1rpx solid var(--border-light);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  line-height: 1.5;
-}
-
-.contact-btn::after {
-  border: none;
-}
-
 /* ── 底部链接 ── */
 .footer-links {
   text-align: center;
@@ -283,4 +263,71 @@
   color: var(--text-muted);
   font-size: 22rpx;
   padding-bottom: 40rpx;
+}
+
+/* ── 关于我们弹窗 ── */
+.about-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+}
+
+.about-modal {
+  width: 560rpx;
+  background: #fff;
+  border-radius: var(--radius-lg);
+  padding: 40rpx 30rpx 30rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.about-title {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: var(--text-color);
+  margin-bottom: 20rpx;
+}
+
+.about-content {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 30rpx;
+}
+
+.about-content text {
+  font-size: 28rpx;
+  color: var(--text-color);
+}
+
+.about-desc {
+  font-size: 24rpx;
+  color: var(--text-secondary) !important;
+}
+
+.about-feedback-btn {
+  width: 100%;
+  height: 80rpx;
+  line-height: 80rpx;
+  font-size: 28rpx;
+  padding: 0;
+  margin-bottom: 16rpx;
+  border-radius: var(--radius-sm);
+  background: var(--primary-color);
+  color: #fff;
+}
+
+.about-close {
+  font-size: 26rpx;
+  color: var(--text-muted);
+  padding: 10rpx 0;
 }

@@ -6,7 +6,7 @@
     "pages/help/help"
   ],
   "window": {
-    "navigationBarTitleText": "智能媒体工坊",
+    "navigationBarTitleText": "智能音视频工坊",
     "navigationBarBackgroundColor": "#ffffff",
     "navigationBarTextStyle": "black"
   },

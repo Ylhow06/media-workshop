@@ -77,13 +77,6 @@
       </view>
       <text class="arrow">›</text>
     </view>
-    <button class="contact-btn" open-type="contact">
-      <view class="menu-item-left">
-        <text class="menu-icon">💬</text>
-        <text>意见反馈</text>
-      </view>
-      <text class="arrow">›</text>
-    </button>
     <view class="menu-item" bindtap="goAbout">
       <view class="menu-item-left">
         <text class="menu-icon">ℹ️</text>
@@ -108,4 +101,17 @@
     <text bindtap="goPrivacy">《隐私协议》</text>
   </view>
   <text class="footer-version">v1.0.0</text>
+
+  <!-- 关于我们弹窗 -->
+  <view class="about-overlay" wx:if="{{showAbout}}" bindtap="closeAbout">
+    <view class="about-modal" catchtap="">
+      <view class="about-title">关于我们</view>
+      <view class="about-content">
+        <text>智能音视频工坊 - AI音视频处理工具</text>
+        <text class="about-desc">基于 DeepSeek AI，让音视频处理变得简单智能。</text>
+      </view>
+      <button class="about-feedback-btn" open-type="contact">💬 意见反馈</button>
+      <view class="about-close" bindtap="closeAbout">关闭</view>
+    </view>
+  </view>
 </view>

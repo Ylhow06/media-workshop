@@ -11,6 +11,7 @@ Page({
     keyStatus: 'unconfigured',
     isChangingKey: false,
     savingKey: false,
+    showAbout: false,
   },
 
   onShow() {
@@ -158,7 +159,8 @@ Page({
   },
 
   goHelp() { wx.navigateTo({ url: '/pages/help/help' }); },
-  goAbout() { wx.showModal({ title: '关于我们', content: '智能媒体工坊 - AI音视频处理工具', showCancel: false }); },
+  goAbout() { this.setData({ showAbout: true }); },
+  closeAbout() { this.setData({ showAbout: false }); },
   goAgreement() { /* 跳转协议页 */ },
   goPrivacy() { /* 跳转隐私页 */ },
 

@@ -1,4 +1,4 @@
-// 智能媒体工坊 — 全局常量配置
+// 智能音视频工坊 — 全局常量配置
 module.exports = {
   // 后端接口地址（开发阶段用 VPS IP，上线后改域名）
   BASE_URL: 'http://localhost:8000',

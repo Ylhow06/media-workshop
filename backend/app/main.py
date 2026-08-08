@@ -24,7 +24,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="智能媒体工坊 API",
+    title="智能音视频工坊 API",
     version="1.0.0",
     lifespan=lifespan,
 )
