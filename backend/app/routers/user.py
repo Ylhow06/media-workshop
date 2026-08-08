@@ -22,6 +22,16 @@ class UpdateNicknameRequest(BaseModel):
     nickname: str
 
 
+@router.get("/profile", response_model=UserInfo)
+async def get_profile(user: User = Depends(get_current_user)):
+    """获取当前用户的昵称和头像"""
+    return UserInfo(
+        id=user.id,
+        nickname=user.nickname,
+        avatar_url=user.avatar_url,
+    )
+
+
 @router.put("/profile", response_model=UserInfo)
 async def update_nickname(
     req: UpdateNicknameRequest,

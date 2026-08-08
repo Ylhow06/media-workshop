@@ -2,6 +2,52 @@ import json
 import httpx
 from app.config import settings
 
+
+async def verify_api_key(api_key: str) -> tuple[bool, str]:
+    """验证 DeepSeek API Key 是否有效。
+
+    Args:
+        api_key: DeepSeek API Key（明文）
+
+    Returns:
+        (valid, message) 元组
+    """
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        try:
+            response = await client.post(
+                f"{settings.DEEPSEEK_BASE_URL}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": "deepseek-chat",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "max_tokens": 1,
+                },
+            )
+            if response.status_code == 200:
+                return True, "API Key 验证通过"
+            if response.status_code == 401:
+                return False, "API Key 无效，请检查后重试"
+            if response.status_code == 403:
+                return False, "API Key 无权限，请检查账户余额或权限"
+            if response.status_code == 429:
+                return False, "请求过于频繁，请稍后重试"
+            # 其他状态码
+            try:
+                detail = response.json()
+                err_msg = detail.get("error", {}).get("message", f"未知错误({response.status_code})")
+            except Exception:
+                err_msg = f"验证失败({response.status_code})"
+            return False, err_msg
+        except httpx.TimeoutException:
+            return False, "验证超时，请检查网络后重试"
+        except httpx.ConnectError:
+            return False, "无法连接 DeepSeek 服务，请检查网络"
+        except Exception as e:
+            return False, f"验证异常: {str(e)}"
+
 # DeepSeek Function Calling 工具定义
 # 支持的四种操作类型：格式转换、裁剪、分辨率调整、提取音频
 TOOLS = [

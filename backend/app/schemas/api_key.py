@@ -6,6 +6,17 @@ class APIKeySave(BaseModel):
     api_key: str
 
 
+class APIKeyVerifyRequest(BaseModel):
+    """验证 API Key 有效性请求"""
+    api_key: str
+
+
+class APIKeyVerifyResponse(BaseModel):
+    """验证 API Key 有效性响应"""
+    valid: bool
+    message: str
+
+
 class APIKeyStatus(BaseModel):
     """API Key 配置状态响应"""
     status: str  # "configured" 或 "unconfigured"

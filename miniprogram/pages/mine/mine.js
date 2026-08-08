@@ -7,8 +7,10 @@ Page({
     nickname: '',
     avatarUrl: '',
     apiKey: '',
-    showKey: false,
-    keyStatus: 'unconfigured'
+    maskedKey: '',
+    keyStatus: 'unconfigured',
+    isChangingKey: false,
+    savingKey: false,
   },
 
   onShow() {
@@ -63,8 +65,9 @@ Page({
     app.uploadFile('/api/user/avatar', tempPath)
       .then((res) => {
         wx.hideLoading();
-        // 更新全局用户信息，确保切换页面不丢失
+        // 更新全局用户信息和本地缓存，确保切换页面不丢失
         app.globalData.userInfo = res;
+        wx.setStorageSync('userInfo', res);
         // 用后端返回的持久 URL 替换临时路径
         this.syncLoginState();
         wx.showToast({ title: '头像已保存', icon: 'success' });
@@ -91,8 +94,9 @@ Page({
     // 调用后端接口持久化
     app.request('/api/user/profile', 'PUT', { nickname })
       .then((res) => {
-        // 更新全局用户信息
+        // 更新全局用户信息和本地缓存
         app.globalData.userInfo = res;
+        wx.setStorageSync('userInfo', res);
       })
       .catch(() => {
         wx.showToast({ title: '昵称保存失败', icon: 'none' });
@@ -103,22 +107,54 @@ Page({
     try {
       const res = await app.request('/api/apikey');
       this.setData({
-        apiKey: res.masked_key || '',
-        keyStatus: res.status
+        maskedKey: res.masked_key || '',
+        keyStatus: res.status,
+        // 已配置时清空输入框和更换状态
+        apiKey: res.status === 'configured' ? '' : this.data.apiKey,
+        isChangingKey: false,
       });
     } catch (e) { /* 未登录或网络错误忽略 */ }
   },
 
   onKeyInput(e) { this.setData({ apiKey: e.detail.value }); },
-  toggleKey() { this.setData({ showKey: !this.data.showKey }); },
+  /** 点击更换按钮 — 展开输入框 */
+  startChangeKey() {
+    this.setData({ isChangingKey: true, apiKey: '' });
+  },
+
+  /** 取消更换 — 收起输入框 */
+  cancelChangeKey() {
+    this.setData({ isChangingKey: false, apiKey: '' });
+  },
 
   async saveKey() {
-    if (!this.data.apiKey.trim()) { wx.showToast({ title: '请输入API Key', icon: 'none' }); return; }
+    const key = (this.data.apiKey || '').trim();
+    if (!key) {
+      wx.showToast({ title: '请输入 API Key', icon: 'none' });
+      return;
+    }
+    if (!key.startsWith('sk-')) {
+      wx.showToast({ title: 'API Key 格式不正确，应以 sk- 开头', icon: 'none' });
+      return;
+    }
+
+    this.setData({ savingKey: true });
+    const wasChanging = this.data.isChangingKey;
     try {
-      await app.request('/api/apikey', 'PUT', { api_key: this.data.apiKey });
-      this.setData({ keyStatus: 'configured' });
-      wx.showToast({ title: '保存成功' });
-    } catch (e) { wx.showToast({ title: '保存失败', icon: 'none' }); }
+      // 后端 PUT 接口已内置验证，直接保存即可
+      const res = await app.request('/api/apikey', 'PUT', { api_key: key });
+      this.setData({
+        keyStatus: res.status,
+        maskedKey: res.masked_key || '',
+        apiKey: '',
+        isChangingKey: false,
+      });
+      wx.showToast({ title: wasChanging ? 'API Key 已更新' : 'API Key 已保存', icon: 'success' });
+    } catch (e) {
+      wx.showToast({ title: e.detail || '保存失败', icon: 'none' });
+    } finally {
+      this.setData({ savingKey: false });
+    }
   },
 
   goHelp() { wx.navigateTo({ url: '/pages/help/help' }); },
@@ -138,8 +174,9 @@ Page({
             nickname: '',
             avatarUrl: '',
             apiKey: '',
-            showKey: false,
+            maskedKey: '',
             keyStatus: 'unconfigured',
+            isChangingKey: false,
           });
         }
       },

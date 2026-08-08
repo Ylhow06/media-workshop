@@ -11,7 +11,6 @@ class UserInfo(BaseModel):
     id: int
     nickname: str | None = None
     avatar_url: str | None = None
-    has_api_key: bool = False
 
     class Config:
         from_attributes = True

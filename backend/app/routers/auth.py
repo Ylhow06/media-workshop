@@ -4,7 +4,6 @@ from datetime import datetime
 
 from app.database import get_db
 from app.models.user import User
-from app.models.api_key import APIKey
 from app.schemas.auth import LoginRequest, LoginResponse, UserInfo
 from app.services.auth_service import create_token
 from app.services.wechat_service import code2session
@@ -39,15 +38,11 @@ async def login(req: LoginRequest, db: Session = Depends(get_db)):
     # 3. 签发 JWT
     token = create_token(openid, user.id)
 
-    # 4. 检查是否已配置 API Key
-    has_api_key = db.query(APIKey).filter_by(user_id=user.id).first() is not None
-
     return LoginResponse(
         token=token,
         user=UserInfo(
             id=user.id,
             nickname=user.nickname,
             avatar_url=user.avatar_url,
-            has_api_key=has_api_key,
         ),
     )

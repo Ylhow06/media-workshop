@@ -36,22 +36,35 @@
   </view>
 
   <!-- API Key 配置 -->
-  <view class="section">
+  <view class="section" wx:if="{{isLoggedIn}}">
     <view class="section-title">
       <text>DeepSeek API Key</text>
       <text class="status-badge status-{{keyStatus}}">{{keyStatus === 'configured' ? '已配置' : '未配置'}}</text>
     </view>
-    <view class="key-row">
-      <input
-        class="key-input"
-        type="{{showKey ? 'text' : 'password'}}"
-        placeholder="请输入你的 DeepSeek API Key"
-        value="{{apiKey}}"
-        bindinput="onKeyInput"
-      />
-      <text class="toggle-key" bindtap="toggleKey">{{showKey ? '隐藏' : '显示'}}</text>
+
+    <!-- 已配置且无更换意图时：显示遮蔽 Key + 更换按钮 -->
+    <view wx:if="{{keyStatus === 'configured' && !isChangingKey}}">
+      <view class="key-masked-row">
+        <text class="key-masked-text">{{maskedKey}}</text>
+      </view>
+      <button class="save-btn change-btn" bindtap="startChangeKey">更换 API Key</button>
     </view>
-    <button class="save-btn" type="primary" bindtap="saveKey">{{keyStatus === 'configured' ? '更新' : '保存'}}</button>
+
+    <!-- 未配置 或 点击更换时：显示输入框 + 保存按钮 -->
+    <view wx:else>
+      <view class="key-row">
+        <input
+          class="key-input"
+          type="text"
+          placeholder="请输入你的 DeepSeek API Key"
+          value="{{apiKey}}"
+          bindinput="onKeyInput"
+        />
+      </view>
+      <button class="save-btn" type="primary" bindtap="saveKey" loading="{{savingKey}}">{{isChangingKey ? '验证并更新' : '验证并保存'}}</button>
+      <text class="cancel-change" wx:if="{{isChangingKey}}" bindtap="cancelChangeKey">取消更换</text>
+    </view>
+
     <text class="key-hint">API Key 仅存储在你的账户中，经过加密处理，用于调用 DeepSeek AI 服务。不会泄露给第三方。</text>
   </view>
 

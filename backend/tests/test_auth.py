@@ -60,7 +60,6 @@ class TestLoginEndpoint:
         data = response.json()
         assert "token" in data
         assert data["user"]["id"] is not None
-        assert data["user"]["has_api_key"] is False
 
     def test_login_invalid_code(self, client):
         """无效 wx code → 401"""

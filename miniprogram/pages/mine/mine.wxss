@@ -137,14 +137,6 @@
   background: #fff;
 }
 
-.toggle-key {
-  padding: 10rpx 16rpx;
-  font-size: 24rpx;
-  color: var(--primary-color);
-  white-space: nowrap;
-  font-weight: 500;
-}
-
 .save-btn {
   margin-top: 20rpx;
   width: 100%;
@@ -153,6 +145,36 @@
   height: 72rpx;
   line-height: 72rpx;
   padding: 0;
+}
+
+/* 更换按钮 — 非 primary 样式 */
+.change-btn {
+  background: var(--bg-color);
+  color: var(--primary-color);
+  border: 1rpx solid var(--primary-color);
+}
+
+/* 已配置遮蔽 Key 展示行 */
+.key-masked-row {
+  padding: 16rpx;
+  background: var(--bg-color);
+  border-radius: var(--radius-sm);
+  border: 1rpx solid var(--border-color);
+}
+
+.key-masked-text {
+  font-size: 26rpx;
+  color: var(--text-secondary);
+  font-family: monospace;
+}
+
+/* 取消更换 */
+.cancel-change {
+  display: block;
+  text-align: center;
+  margin-top: 16rpx;
+  font-size: 26rpx;
+  color: var(--text-muted);
 }
 
 .key-hint {
