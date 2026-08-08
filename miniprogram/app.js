@@ -75,8 +75,8 @@ App({
         method,
         data,
         header: {
-          'Authorization': 'Bearer ' + (this.globalData.token || ''),
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...(this.globalData.token ? { 'Authorization': 'Bearer ' + this.globalData.token } : {})
         },
         success: (res) => {
           if (res.statusCode === 200 || res.statusCode === 201) {
@@ -106,7 +106,7 @@ App({
         name: 'avatar',
         formData,
         header: {
-          'Authorization': 'Bearer ' + (this.globalData.token || ''),
+          ...(this.globalData.token ? { 'Authorization': 'Bearer ' + this.globalData.token } : {})
         },
         success: (res) => {
           if (res.statusCode === 200 || res.statusCode === 201) {

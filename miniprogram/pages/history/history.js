@@ -56,11 +56,26 @@ Page({
 
   downloadFile(e) {
     const taskId = e.currentTarget.dataset.id;
+    wx.showLoading({ title: '下载中...' });
     wx.downloadFile({
       url: app.globalData.baseUrl + '/api/download/' + taskId,
       header: { 'Authorization': 'Bearer ' + app.globalData.token },
       success: (res) => {
-        wx.saveFile({ tempFilePath: res.tempFilePath, success: () => wx.showToast({ title: '保存成功' }) });
+        wx.hideLoading();
+        if (res.statusCode === 200) {
+          wx.openDocument({
+            filePath: res.tempFilePath,
+            showMenu: true,
+            success: () => {},
+            fail: () => wx.showToast({ title: '打开文件失败', icon: 'none' }),
+          });
+        } else {
+          wx.showToast({ title: '下载失败', icon: 'none' });
+        }
+      },
+      fail: () => {
+        wx.hideLoading();
+        wx.showToast({ title: '下载失败，请检查网络', icon: 'none' });
       }
     });
   },

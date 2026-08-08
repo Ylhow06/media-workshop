@@ -14,10 +14,16 @@ router = APIRouter(prefix="/api/auth", tags=["认证"])
 @router.post("/login", response_model=LoginResponse)
 async def login(req: LoginRequest, db: Session = Depends(get_db)):
     """微信登录接口 — code 换 openid → 查/建用户 → 签发 JWT"""
+    import logging
+    logger = logging.getLogger(__name__)
+    logger.info(f"登录请求收到, code 前6位: {req.code[:6]}...")
     # 1. 调用微信 code2session 获取 openid
     try:
+        logger.info("开始调用微信 code2session...")
         wx_data = await code2session(req.code)
+        logger.info(f"code2session 成功, openid: {wx_data.get('openid', '?')[:8]}...")
     except ValueError:
+        logger.error("微信 code2session 返回错误")
         raise HTTPException(status_code=401, detail="微信登录失败，请重试")
 
     openid = wx_data["openid"]

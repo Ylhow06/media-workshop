@@ -22,31 +22,72 @@ Page({
   },
 
   chooseFile() {
+    wx.showActionSheet({
+      itemList: ['从相册选择', '从聊天记录选择'],
+      success: (res) => {
+        if (res.tapIndex === 0) {
+          this.chooseFromAlbum();
+        } else {
+          this.chooseFromChat();
+        }
+      }
+    });
+  },
+
+  chooseFromAlbum() {
     wx.chooseMedia({
       count: 1,
       mediaType: ['video', 'audio'],
       sourceType: ['album', 'camera'],
       success: (res) => {
         const file = res.tempFiles[0];
-        const isVideo = file.fileType === 'video';
-        const maxSize = isVideo ? constants.MAX_VIDEO_SIZE : constants.MAX_AUDIO_SIZE;
-
-        if (file.size > maxSize) {
-          const label = isVideo ? '视频' : '音频';
-          const limit = isVideo ? '200MB' : '50MB';
-          wx.showToast({ title: `${label}文件不能超过${limit}`, icon: 'none', duration: 2500 });
-          return;
-        }
-
-        this.setData({
-          filePath: file.tempFilePath,
-          fileName: file.name || '未知文件',
-          fileSize: this.formatSize(file.size),
-          fileSizeBytes: file.size,
-        });
-        this.checkCanSubmit();
+        this.handleFileSelected(file.tempFilePath, file.size, file.fileType === 'video');
       }
     });
+  },
+
+  chooseFromChat() {
+    wx.chooseMessageFile({
+      count: 1,
+      type: 'all',
+      success: (res) => {
+        const file = res.tempFiles[0];
+        const name = file.name || '';
+        const isVideo = /\.(mp4|avi|mov|mkv|wmv|flv|webm)$/i.test(name);
+        const isAudio = /\.(mp3|wav|aac|flac|ogg|wma|m4a)$/i.test(name);
+        if (!isVideo && !isAudio) {
+          wx.showToast({ title: '仅支持视频或音频文件', icon: 'none', duration: 2000 });
+          return;
+        }
+        this.handleFileSelected(file.path, file.size, isVideo, name);
+      }
+    });
+  },
+
+  handleFileSelected(filePath, size, isVideo, overrideName) {
+    const maxSize = isVideo ? constants.MAX_VIDEO_SIZE : constants.MAX_AUDIO_SIZE;
+    const label = isVideo ? '视频' : '音频';
+    const limit = isVideo ? '200MB' : '50MB';
+
+    if (size > maxSize) {
+      wx.showToast({ title: `${label}文件不能超过${limit}`, icon: 'none', duration: 2500 });
+      return;
+    }
+
+    // 从聊天记录选择的文件需要提取文件名
+    let fileName = overrideName || '未知文件';
+    if (!overrideName && filePath) {
+      const match = filePath.match(/[^\\/]+$/);
+      if (match) fileName = match[0];
+    }
+
+    this.setData({
+      filePath: filePath,
+      fileName: fileName,
+      fileSize: this.formatSize(size),
+      fileSizeBytes: size,
+    });
+    this.checkCanSubmit();
   },
 
   onInputChange(e) {
@@ -140,14 +181,26 @@ Page({
 
   downloadResult() {
     if (!this.data.taskId) return;
+    wx.showLoading({ title: '下载中...' });
     wx.downloadFile({
       url: app.globalData.baseUrl + '/api/download/' + this.data.taskId,
       header: { 'Authorization': 'Bearer ' + app.globalData.token },
       success: (res) => {
-        wx.saveFile({
-          tempFilePath: res.tempFilePath,
-          success: () => wx.showToast({ title: '保存成功' })
-        });
+        wx.hideLoading();
+        if (res.statusCode === 200) {
+          wx.openDocument({
+            filePath: res.tempFilePath,
+            showMenu: true,
+            success: () => {},
+            fail: () => wx.showToast({ title: '打开文件失败', icon: 'none' }),
+          });
+        } else {
+          wx.showToast({ title: '下载失败', icon: 'none' });
+        }
+      },
+      fail: () => {
+        wx.hideLoading();
+        wx.showToast({ title: '下载失败，请检查网络', icon: 'none' });
       }
     });
   },

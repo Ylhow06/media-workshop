@@ -4,7 +4,7 @@
   <view class="upload-card">
     <view class="upload-area hover-scale" bindtap="chooseFile">
       <image wx:if="{{!filePath}}" class="upload-icon" src="/images/upload.png" mode="aspectFit"/>
-      <text wx:if="{{!filePath}}" class="upload-hint">点击上传视频或音频文件</text>
+      <text wx:if="{{!filePath}}" class="upload-hint">点击上传视频或音频文件（支持从聊天记录选择）</text>
       <block wx:else>
         <text class="filename">{{fileName}}</text>
         <text class="filesize">{{fileSize}}</text>
