@@ -1,0 +1,155 @@
+// pages/index/index.js
+const app = getApp();
+
+Page({
+  data: {
+    filePath: '',
+    fileName: '',
+    fileSize: '',
+    description: '',
+    inputFocused: false,
+    canSubmit: false,
+    processing: false,
+    taskId: '',
+    status: '',        // pending/processing/success/failed/timeout
+    statusText: '',
+    resultInfo: '',
+    errorMessage: '',
+    tags: ['转成MP3', '裁剪前30秒', '调整分辨率为720p', '提取音频'],
+    pollTimer: null
+  },
+
+  chooseFile() {
+    wx.chooseMedia({
+      count: 1,
+      mediaType: ['video', 'audio'],
+      sourceType: ['album', 'camera'],
+      success: (res) => {
+        const file = res.tempFiles[0];
+        this.setData({
+          filePath: file.tempFilePath,
+          fileName: file.name || '未知文件',
+          fileSize: this.formatSize(file.size)
+        });
+        this.checkCanSubmit();
+      }
+    });
+  },
+
+  onInputChange(e) {
+    this.setData({ description: e.detail.value });
+    this.checkCanSubmit();
+  },
+
+  selectTag(e) {
+    this.setData({ description: e.currentTarget.dataset.tag || e.target.dataset.tag });
+    this.checkCanSubmit();
+  },
+
+  checkCanSubmit() {
+    this.setData({ canSubmit: !!this.data.filePath && !!this.data.description.trim() });
+  },
+
+  async submitTask() {
+    this.setData({ processing: true, status: 'pending' });
+    try {
+      // 1. 上传文件
+      const uploadRes = await this.uploadFile();
+      // 2. 提交任务
+      const taskRes = await app.request('/api/tasks', 'POST', {
+        file_id: uploadRes.file_id,
+        description: this.data.description
+      });
+      this.setData({ taskId: taskRes.task_id, status: 'pending' });
+      // 3. 开始轮询
+      this.startPolling(taskRes.task_id);
+    } catch (e) {
+      this.setData({ processing: false, status: '' });
+      wx.showToast({ title: e.detail || '提交失败', icon: 'none' });
+    }
+  },
+
+  uploadFile() {
+    return new Promise((resolve, reject) => {
+      wx.uploadFile({
+        url: app.globalData.baseUrl + '/api/upload',
+        filePath: this.data.filePath,
+        name: 'file',
+        header: { 'Authorization': 'Bearer ' + app.globalData.token },
+        success: (res) => {
+          if (res.statusCode === 200) {
+            resolve(JSON.parse(res.data));
+          } else {
+            reject(JSON.parse(res.data));
+          }
+        },
+        fail: reject
+      });
+    });
+  },
+
+  startPolling(taskId) {
+    const startTime = Date.now();
+    this.setData({ status: 'processing' });
+    this.pollTimer = setInterval(async () => {
+      if ((Date.now() - startTime) / 1000 > 300) {
+        clearInterval(this.pollTimer);
+        this.setData({ processing: false, status: 'timeout', statusText: '处理可能超时，请到历史页面查看' });
+        return;
+      }
+      try {
+        const res = await app.request('/api/tasks/' + taskId);
+        this.setData({ status: res.status, statusText: this.getStageText(res) });
+        if (res.status === 'success') {
+          clearInterval(this.pollTimer);
+          this.setData({
+            processing: false,
+            resultInfo: `结果大小: ${this.formatSize(res.result_size)}`
+          });
+        }
+        if (res.status === 'failed') {
+          clearInterval(this.pollTimer);
+          this.setData({ processing: false, errorMessage: res.error_message });
+        }
+      } catch (e) { /* 轮询失败不中断 */ }
+    }, 3000);
+  },
+
+  getStageText(res) {
+    const map = {
+      pending: 'AI分析任务中',
+      processing: res.operation_type ? '正在处理文件' : '生成处理参数',
+      success: '处理完成',
+      failed: '处理失败'
+    };
+    return map[res.status] || '处理中';
+  },
+
+  downloadResult() {
+    if (!this.data.taskId) return;
+    wx.downloadFile({
+      url: app.globalData.baseUrl + '/api/download/' + this.data.taskId,
+      header: { 'Authorization': 'Bearer ' + app.globalData.token },
+      success: (res) => {
+        wx.saveFile({
+          tempFilePath: res.tempFilePath,
+          success: () => wx.showToast({ title: '保存成功' })
+        });
+      }
+    });
+  },
+
+  retryTask() {
+    this.setData({ taskId: '', status: '', errorMessage: '' });
+    this.submitTask();
+  },
+
+  formatSize(bytes) {
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  },
+
+  onUnload() {
+    if (this.pollTimer) clearInterval(this.pollTimer);
+  }
+});

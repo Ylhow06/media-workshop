@@ -1,0 +1,43 @@
+<!-- pages/history/history.wxml -->
+<view class="container">
+  <view class="filter-bar">
+    <view class="filter-item {{filter === 'all' ? 'active' : ''}}" bindtap="setFilter" data-filter="all">全部</view>
+    <view class="filter-item {{filter === 'video' ? 'active' : ''}}" bindtap="setFilter" data-filter="video">视频</view>
+    <view class="filter-item {{filter === 'audio' ? 'active' : ''}}" bindtap="setFilter" data-filter="audio">音频</view>
+  </view>
+
+  <view class="empty" wx:if="{{tasks.length === 0 && !loading}}">
+    <text>还没有处理记录，去首页上传第一个文件试试</text>
+  </view>
+
+  <view class="task-list">
+    <view class="task-item" wx:for="{{tasks}}" wx:key="task_id" bindtap="toggleDetail" data-id="{{item.task_id}}">
+      <view class="task-header">
+        <text class="task-name">{{item.original_filename}}</text>
+        <text class="task-status status-{{item.status}}">
+          {{item.status === 'pending' ? '待处理' : item.status === 'processing' ? '处理中' : item.status === 'success' ? '成功' : '失败'}}
+        </text>
+      </view>
+      <text class="task-desc">{{item.task_description}}</text>
+      <view class="task-meta">
+        <text>{{item.created_at}}</text>
+        <text wx:if="{{item.result_size}}">{{item.result_size}}</text>
+      </view>
+      <!-- 展开详情 -->
+      <view class="task-detail" wx:if="{{expandedId === item.task_id}}">
+        <text class="detail-label">操作类型：{{item.operation_type}}</text>
+        <text class="detail-label">AI参数：{{item.ai_params}}</text>
+        <text class="detail-label" wx:if="{{item.ffmpeg_command}}">命令：{{item.ffmpeg_command}}</text>
+        <view class="detail-actions">
+          <button wx:if="{{item.status === 'success'}}" size="mini" bindtap="downloadFile" data-id="{{item.task_id}}">下载</button>
+          <button wx:if="{{item.status === 'failed'}}" size="mini" bindtap="retryTask" data-id="{{item.task_id}}">重试</button>
+          <button size="mini" type="warn" bindtap="deleteTask" data-id="{{item.task_id}}">删除</button>
+        </view>
+      </view>
+    </view>
+  </view>
+
+  <view class="load-more" wx:if="{{hasMore}}">
+    <text bindtap="loadMore">{{loading ? '加载中...' : '加载更多'}}</text>
+  </view>
+</view>

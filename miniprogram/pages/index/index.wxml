@@ -1,0 +1,65 @@
+<!-- pages/index/index.wxml -->
+<view class="container">
+  <view class="upload-card">
+    <view class="upload-area" bindtap="chooseFile">
+      <image wx:if="{{!filePath}}" class="upload-icon" src="/images/upload.png" mode="aspectFit"/>
+      <block wx:else>
+        <text class="filename">{{fileName}}</text>
+        <text class="filesize">{{fileSize}}</text>
+        <text class="retry-text">点击重新选择</text>
+      </block>
+    </view>
+  </view>
+
+  <view class="input-card">
+    <textarea
+      class="task-input"
+      placeholder="描述你想做的处理，例如：把这个视频转成MP3格式 / 裁剪前10秒 / 调整分辨率为720p"
+      value="{{description}}"
+      bindinput="onInputChange"
+      auto-height
+      maxlength="200"
+    />
+    <scroll-view class="tags-scroll" scroll-x wx:if="{{!inputFocused}}">
+      <view class="tag" wx:for="{{tags}}" wx:key="*this" bindtap="selectTag">{{item}}</view>
+    </scroll-view>
+  </view>
+
+  <button
+    class="submit-btn"
+    type="primary"
+    disabled="{{!canSubmit}}"
+    loading="{{processing}}"
+    bindtap="submitTask"
+  >
+    {{processing ? 'AI正在分析任务...' : '开始处理'}}
+  </button>
+
+  <view class="status-card" wx:if="{{taskId}}">
+    <view class="status-stage">{{statusText}}</view>
+    <view class="result-box" wx:if="{{status === 'success'}}">
+      <text>处理完成</text>
+      <text>{{resultInfo}}</text>
+      <button size="mini" bindtap="downloadResult">下载结果</button>
+    </view>
+    <view class="error-box" wx:if="{{status === 'failed'}}">
+      <text>处理失败：{{errorMessage}}</text>
+      <button size="mini" bindtap="retryTask">重试</button>
+    </view>
+  </view>
+
+  <view class="feature-cards">
+    <view class="feature-item">
+      <text class="feature-title">自然语言驱动</text>
+      <text class="feature-desc">用日常语言描述需求，AI自动理解并处理</text>
+    </view>
+    <view class="feature-item">
+      <text class="feature-title">支持多种格式</text>
+      <text class="feature-desc">视频、音频多格式支持，自由转换</text>
+    </view>
+    <view class="feature-item">
+      <text class="feature-title">安全可靠</text>
+      <text class="feature-desc">文件处理后自动清理，保护隐私</text>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,67 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+.eggs/
+
+# Virtual Environment
+venv/
+.venv/
+env/
+.env
+# .env.example 保留在仓库中
+
+# ===== IDE / Editor =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.settings/
+.classpath
+
+# ===== OS =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== Database =====
+*.db
+*.sqlite3
+
+# ===== Storage Directories =====
+data/uploads/
+data/results/
+/data/
+
+# ===== Logs =====
+*.log
+logs/
+
+# ===== Redis =====
+dump.rdb
+appendonly.aof
+
+# ===== Deployment =====
+*.pid
+
+# ===== Alembic (if used) =====
+alembic/versions/*.pyc
+
+# ===== Coverage / Test =====
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+.pytest_cache/
+
+# ===== Docker (future) =====
+# docker-compose.override.yml
+
+# ===== Node / MiniProgram Build =====
+node_modules/
+miniprogram_npm/

@@ -1,0 +1,20 @@
+.user-card { display: flex; align-items: center; padding: 40rpx 30rpx; background: var(--card-bg); margin: 20rpx; border-radius: 16rpx; }
+.avatar { width: 100rpx; height: 100rpx; border-radius: 50%; margin-right: 24rpx; }
+.nickname { font-size: 34rpx; }
+
+.section { padding: 30rpx; margin: 0 20rpx; background: var(--card-bg); border-radius: 16rpx; }
+.section-title { font-size: 28rpx; font-weight: bold; margin-bottom: 16rpx; }
+.key-row { display: flex; align-items: center; }
+.key-input { flex: 1; border: 1rpx solid var(--border-color); border-radius: 8rpx; padding: 12rpx; font-size: 26rpx; }
+.toggle-key { padding: 0 16rpx; font-size: 24rpx; color: var(--primary-color); }
+.save-btn { margin-top: 16rpx; }
+.key-hint { display: block; margin-top: 12rpx; font-size: 22rpx; color: var(--text-secondary); }
+
+.menu-list { margin: 20rpx 20rpx 0; background: var(--card-bg); border-radius: 16rpx; }
+.menu-item { display: flex; justify-content: space-between; padding: 30rpx; border-bottom: 1rpx solid var(--border-color); }
+.menu-item:last-child { border-bottom: none; }
+.arrow { color: #ccc; font-size: 36rpx; }
+.contact-btn { background: none; padding: 30rpx; width: 100%; box-sizing: border-box; text-align: left; font-size: 28rpx; border-radius: 0; border: none; }
+
+.footer-links { text-align: center; padding: 40rpx; color: var(--text-secondary); font-size: 24rpx; }
+.footer-links text { margin: 0 20rpx; }

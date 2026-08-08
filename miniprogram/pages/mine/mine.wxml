@@ -1,0 +1,34 @@
+<!-- pages/mine/mine.wxml -->
+<view class="container">
+  <view class="user-card" bindtap="login">
+    <image class="avatar" src="{{user.avatar_url || '/images/default-avatar.png'}}" mode="aspectFill"/>
+    <text class="nickname">{{user.nickname || '点击登录'}}</text>
+  </view>
+
+  <view class="section">
+    <view class="section-title">DeepSeek API Key</view>
+    <view class="key-row">
+      <input
+        class="key-input"
+        type="{{showKey ? 'text' : 'password'}}"
+        placeholder="请输入你的 DeepSeek API Key"
+        value="{{apiKey}}"
+        bindinput="onKeyInput"
+      />
+      <text class="toggle-key" bindtap="toggleKey">{{showKey ? '隐藏' : '显示'}}</text>
+    </view>
+    <button class="save-btn" size="mini" bindtap="saveKey">{{keyStatus === 'configured' ? '已保存' : '保存'}}</button>
+    <text class="key-hint">API Key仅存储在你的账户中，用于调用AI服务，不会泄露给第三方</text>
+  </view>
+
+  <view class="menu-list">
+    <view class="menu-item" bindtap="goHelp">使用帮助<text class="arrow">›</text></view>
+    <button class="menu-item contact-btn" open-type="contact">意见反馈<text class="arrow">›</text></button>
+    <view class="menu-item" bindtap="goAbout">关于我们<text class="arrow">›</text></view>
+  </view>
+
+  <view class="footer-links">
+    <text bindtap="goAgreement">《用户协议》</text>
+    <text bindtap="goPrivacy">《隐私协议》</text>
+  </view>
+</view>

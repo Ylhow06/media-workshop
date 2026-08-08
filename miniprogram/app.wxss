@@ -1,0 +1,11 @@
+page {
+  --primary-color: #1677FF;
+  --bg-color: #f5f5f5;
+  --text-color: #333333;
+  --text-secondary: #999999;
+  --border-color: #e8e8e8;
+  --card-bg: #ffffff;
+  background-color: var(--bg-color);
+  font-size: 28rpx;
+  color: var(--text-color);
+}

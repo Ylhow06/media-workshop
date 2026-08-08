@@ -1,0 +1,60 @@
+/* pages/index/index.wxss */
+.upload-card, .input-card, .status-card, .feature-cards, .submit-btn {
+  margin: 20rpx;
+}
+.upload-area {
+  border: 2rpx dashed var(--border-color);
+  border-radius: 16rpx;
+  padding: 60rpx;
+  text-align: center;
+  background: var(--card-bg);
+}
+.upload-icon { width: 80rpx; height: 80rpx; }
+.filename { display: block; color: var(--text-color); font-size: 30rpx; margin-top: 10rpx; }
+.filesize { display: block; color: var(--text-secondary); margin-top: 6rpx; }
+.retry-text { display: block; color: var(--primary-color); margin-top: 10rpx; }
+
+.task-input {
+  background: var(--card-bg);
+  border-radius: 16rpx;
+  padding: 24rpx;
+  min-height: 120rpx;
+  width: 100%;
+  box-sizing: border-box;
+}
+.tags-scroll { white-space: nowrap; padding: 16rpx 0; }
+.tag {
+  display: inline-block;
+  padding: 10rpx 24rpx;
+  margin-right: 16rpx;
+  background: var(--card-bg);
+  border-radius: 30rpx;
+  border: 1rpx solid var(--border-color);
+  font-size: 24rpx;
+}
+
+.submit-btn {
+  margin: 30rpx 20rpx;
+  border-radius: 16rpx;
+  font-size: 32rpx;
+}
+
+.status-card {
+  background: var(--card-bg);
+  border-radius: 16rpx;
+  padding: 30rpx;
+}
+.status-stage { font-size: 30rpx; color: var(--primary-color); }
+.result-box, .error-box { margin-top: 20rpx; }
+.error-box { color: #ff4d4f; }
+
+.feature-cards { display: flex; gap: 16rpx; }
+.feature-item {
+  flex: 1;
+  background: var(--card-bg);
+  border-radius: 12rpx;
+  padding: 20rpx;
+  text-align: center;
+}
+.feature-title { display: block; font-size: 26rpx; font-weight: bold; margin-bottom: 8rpx; }
+.feature-desc { display: block; font-size: 22rpx; color: var(--text-secondary); }

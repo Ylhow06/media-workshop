@@ -1,0 +1,27 @@
+<!-- pages/help/help.wxml -->
+<view class="container">
+  <view class="section">
+    <view class="section-title">快速入门</view>
+    <view class="step">1. 上传音视频文件</view>
+    <view class="step">2. 用自然语言描述你想做的处理</view>
+    <view class="step">3. 等待AI处理完成后下载结果</view>
+  </view>
+
+  <view class="section">
+    <view class="section-title">支持的操作</view>
+    <view class="op-item"><text class="op-name">格式转换</text><text>如：把这个视频转成MP3、转换成MP4格式</text></view>
+    <view class="op-item"><text class="op-name">裁剪</text><text>如：裁剪前30秒、截取10秒到60秒</text></view>
+    <view class="op-item"><text class="op-name">分辨率调整</text><text>如：调整为720p、调整为1080p</text></view>
+    <view class="op-item"><text class="op-name">提取音频</text><text>如：提取视频中的音频</text></view>
+  </view>
+
+  <view class="section">
+    <view class="section-title">常见问题</view>
+    <view class="faq-item" wx:for="{{faqs}}" wx:key="q" bindtap="toggleFaq" data-index="{{index}}">
+      <view class="faq-q">{{item.q}}<text class="faq-arrow">{{expandedFaq === index ? '▾' : '▸'}}</text></view>
+      <view class="faq-a" wx:if="{{expandedFaq === index}}">{{item.a}}</view>
+    </view>
+  </view>
+
+  <button class="contact-btn" open-type="contact">联系客服</button>
+</view>
