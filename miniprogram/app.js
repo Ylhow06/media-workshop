@@ -88,6 +88,11 @@ App({
             this.globalData.isLoggedIn = false;
             this.globalData.userInfo = null;
             this.silentLogin().then(() => reject(res));
+          } else if (res.statusCode === 403 && res.data && res.data.detail === 'AGREEMENT_REQUIRED') {
+            // 协议未同意，标记需要弹窗并提示用户
+            this.globalData.needAgreementCheck = true;
+            wx.showToast({ title: '请先同意协议', icon: 'none' });
+            reject(res.data);
           } else {
             reject(res.data);
           }

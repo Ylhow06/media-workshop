@@ -114,4 +114,49 @@
       <view class="about-close" bindtap="closeAbout">关闭</view>
     </view>
   </view>
+
+  <!-- 协议同意弹窗 -->
+  <view class="agreement-overlay" wx:if="{{showAgreement}}" catchtap="">
+    <view class="agreement-modal" catchtap="">
+      <view class="agreement-header">
+        <text class="agreement-modal-title">用户协议与隐私政策</text>
+      </view>
+      <view class="agreement-body">
+        <text class="agreement-intro">
+          为了更好地保障您的权益，在使用本服务前，请仔细阅读并同意以下协议：
+        </text>
+        <!-- 用户协议勾选 -->
+        <view class="agreement-item" bindtap="toggleUserCheck">
+          <view class="checkbox {{checkedUser ? 'checked' : ''}}">
+            <text wx:if="{{checkedUser}}">✓</text>
+          </view>
+          <view class="agreement-item-text">
+            <text>我已阅读并同意</text>
+            <text class="agreement-link" catchtap="goAgreement">《用户协议》</text>
+          </view>
+        </view>
+        <!-- 隐私协议勾选 -->
+        <view class="agreement-item" bindtap="togglePrivacyCheck">
+          <view class="checkbox {{checkedPrivacy ? 'checked' : ''}}">
+            <text wx:if="{{checkedPrivacy}}">✓</text>
+          </view>
+          <view class="agreement-item-text">
+            <text>我已阅读并同意</text>
+            <text class="agreement-link" catchtap="goPrivacy">《隐私协议》</text>
+          </view>
+        </view>
+      </view>
+      <view class="agreement-footer">
+        <button
+          class="agree-btn {{checkedUser && checkedPrivacy ? 'active' : ''}}"
+          bindtap="submitAgreement"
+          loading="{{agreeing}}"
+          disabled="{{!checkedUser || !checkedPrivacy}}"
+        >同意并继续</button>
+        <view class="disagree-btn" bindtap="closeAgreement">
+          <text>暂不同意</text>
+        </view>
+      </view>
+    </view>
+  </view>
 </view>

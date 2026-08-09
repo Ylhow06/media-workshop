@@ -1,0 +1,12 @@
+<!-- pages/agreement/agreement.wxml -->
+<view class="container">
+  <view class="agreement-header">
+    <text class="agreement-title">{{title}}</text>
+  </view>
+  <view class="agreement-body" wx:if="{{!loading}}">
+    <rich-text nodes="{{htmlContent}}"></rich-text>
+  </view>
+  <view class="loading" wx:if="{{loading}}">
+    <text>加载中...</text>
+  </view>
+</view>

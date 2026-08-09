@@ -3,7 +3,8 @@
     "pages/index/index",
     "pages/history/history",
     "pages/mine/mine",
-    "pages/help/help"
+    "pages/help/help",
+    "pages/agreement/agreement"
   ],
   "window": {
     "navigationBarTitleText": "智能音视频工坊",

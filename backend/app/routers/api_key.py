@@ -7,7 +7,7 @@ from app.models.api_key import APIKey
 from app.schemas.api_key import APIKeySave, APIKeyStatus, APIKeyVerifyRequest, APIKeyVerifyResponse
 from app.services.encryption_service import encrypt, decrypt
 from app.services.deepseek_service import verify_api_key
-from app.middleware.jwt_auth import get_current_user
+from app.middleware.jwt_auth import get_current_user, require_agreement
 
 router = APIRouter(prefix="/api/apikey", tags=["API Key 管理"])
 
@@ -49,7 +49,7 @@ async def verify_key(
 @router.put("", response_model=APIKeyStatus)
 async def save_api_key(
     req: APIKeySave,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
     """保存/更新 API Key，保存前先验证有效性"""

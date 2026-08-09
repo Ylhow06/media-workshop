@@ -17,7 +17,7 @@ from app.schemas.task import (
     TaskListResponse,
     TaskCreateResponse,
 )
-from app.middleware.jwt_auth import get_current_user
+from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.tasks import get_arq_pool
 
 
@@ -38,7 +38,7 @@ router = APIRouter(prefix="/api/tasks", tags=["任务管理"])
 @router.post("", response_model=TaskCreateResponse, status_code=201)
 async def create_task(
     req: TaskCreate,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
     """提交处理任务 — 校验 API Key → 创建任务记录 → 入队 arq"""
@@ -189,7 +189,7 @@ async def get_task(
 @router.delete("/{task_id}")
 async def delete_task(
     task_id: str,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
     """删除任务记录（只能删除自己的任务）"""

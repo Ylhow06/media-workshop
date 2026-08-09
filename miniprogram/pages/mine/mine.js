@@ -12,12 +12,20 @@ Page({
     isChangingKey: false,
     savingKey: false,
     showAbout: false,
+    // 协议弹窗
+    showAgreement: false,
+    checkedUser: false,
+    checkedPrivacy: false,
+    agreeing: false,
+    agreementUserVersion: 0,
+    agreementPrivacyVersion: 0,
   },
 
   onShow() {
     this.syncLoginState();
     if (app.globalData.token) {
       this.loadKeyStatus();
+      this.checkAgreementStatus();
     }
   },
 
@@ -42,17 +50,19 @@ Page({
   async login() {
     wx.showLoading({ title: '登录中...' });
     try {
-      // 调用后端登录，doLogin 会自动写入 app.globalData.userInfo
-      await app.doLogin();
-      // 从 globalData 同步登录态，使用后端返回的真实昵称和头像
+      const user = await app.doLogin();
       this.syncLoginState();
-      // 登录成功后加载 API Key 状态
       this.loadKeyStatus();
-      wx.showToast({ title: '登录成功', icon: 'success' });
-    } catch (e) {
-      wx.showToast({ title: '登录失败，请重试', icon: 'none' });
-    } finally {
       wx.hideLoading();
+      // 检查是否需要弹出协议
+      if (user.need_agree_user || user.need_agree_privacy) {
+        this.showAgreementPopup(user.need_agree_user, user.need_agree_privacy);
+      } else {
+        wx.showToast({ title: '登录成功', icon: 'success' });
+      }
+    } catch (e) {
+      wx.hideLoading();
+      wx.showToast({ title: '登录失败，请重试', icon: 'none' });
     }
   },
 
@@ -161,8 +171,84 @@ Page({
   goHelp() { wx.navigateTo({ url: '/pages/help/help' }); },
   goAbout() { this.setData({ showAbout: true }); },
   closeAbout() { this.setData({ showAbout: false }); },
-  goAgreement() { /* 跳转协议页 */ },
-  goPrivacy() { /* 跳转隐私页 */ },
+  goAgreement() { wx.navigateTo({ url: '/pages/agreement/agreement?type=user' }); },
+  goPrivacy() { wx.navigateTo({ url: '/pages/agreement/agreement?type=privacy' }); },
+
+  /** 检查协议状态（存量用户 onShow 触发，自带防重入） */
+  async checkAgreementStatus() {
+    if (this.data.showAgreement) return;
+    try {
+      const user = await app.request('/api/user/profile');
+      app.globalData.userInfo = user;
+      if (user.need_agree_user || user.need_agree_privacy) {
+        this.showAgreementPopup(user.need_agree_user, user.need_agree_privacy);
+      }
+    } catch (e) {
+      // token 过期或网络错误忽略
+    }
+  },
+
+  /** 弹出协议弹窗，同时获取最新协议版本号 */
+  showAgreementPopup(needUser, needPrivacy) {
+    // 并行获取两个协议内容以拿到版本号
+    const promises = [];
+    if (needUser) {
+      promises.push(app.request('/api/agreements/user'));
+    }
+    if (needPrivacy) {
+      promises.push(app.request('/api/agreements/privacy'));
+    }
+    Promise.all(promises).then((results) => {
+      let userVer = 0, privacyVer = 0;
+      results.forEach((r) => {
+        if (r.type === 'user') userVer = r.version;
+        if (r.type === 'privacy') privacyVer = r.version;
+      });
+      this.setData({
+        showAgreement: true,
+        checkedUser: false,
+        checkedPrivacy: false,
+        agreementUserVersion: userVer,
+        agreementPrivacyVersion: privacyVer,
+      });
+    }).catch(() => {
+      wx.showToast({ title: '加载协议失败', icon: 'none' });
+    });
+  },
+
+  /** 关闭协议弹窗（用户拒绝） */
+  closeAgreement() {
+    this.setData({ showAgreement: false });
+  },
+
+  /** 切换勾选 */
+  toggleUserCheck() { this.setData({ checkedUser: !this.data.checkedUser }); },
+  togglePrivacyCheck() { this.setData({ checkedPrivacy: !this.data.checkedPrivacy }); },
+
+  /** 提交协议同意 */
+  async submitAgreement() {
+    if (!this.data.checkedUser || !this.data.checkedPrivacy) return;
+    this.setData({ agreeing: true });
+    const tasks = [];
+    if (this.data.agreementUserVersion > 0) {
+      tasks.push(app.request('/api/agreements/agree', 'POST', {
+        type: 'user', version: this.data.agreementUserVersion,
+      }));
+    }
+    if (this.data.agreementPrivacyVersion > 0) {
+      tasks.push(app.request('/api/agreements/agree', 'POST', {
+        type: 'privacy', version: this.data.agreementPrivacyVersion,
+      }));
+    }
+    try {
+      await Promise.all(tasks);
+      this.setData({ showAgreement: false, agreeing: false });
+      wx.showToast({ title: '登录成功', icon: 'success' });
+    } catch (e) {
+      this.setData({ agreeing: false });
+      wx.showToast({ title: '提交失败，请重试', icon: 'none' });
+    }
+  },
 
   logout() {
     wx.showModal({

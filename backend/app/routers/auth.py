@@ -4,6 +4,7 @@ from datetime import datetime
 
 from app.database import get_db
 from app.models.user import User
+from app.models.agreement import Agreement
 from app.schemas.auth import LoginRequest, LoginResponse, UserInfo
 from app.services.auth_service import create_token
 from app.services.wechat_service import code2session
@@ -44,11 +45,41 @@ async def login(req: LoginRequest, db: Session = Depends(get_db)):
     # 3. 签发 JWT
     token = create_token(openid, user.id)
 
+    # 4. 检查协议同意状态
+    need_agree_user, need_agree_privacy = _check_agreement_status(db, user)
+
     return LoginResponse(
         token=token,
         user=UserInfo(
             id=user.id,
             nickname=user.nickname,
             avatar_url=user.avatar_url,
+            need_agree_user=need_agree_user,
+            need_agree_privacy=need_agree_privacy,
         ),
     )
+
+
+def _check_agreement_status(db: Session, user: User) -> tuple[bool, bool]:
+    """返回 (need_agree_user, need_agree_privacy)"""
+    latest_user = (
+        db.query(Agreement.version)
+        .filter_by(type="user")
+        .order_by(Agreement.version.desc())
+        .first()
+    )
+    latest_privacy = (
+        db.query(Agreement.version)
+        .filter_by(type="privacy")
+        .order_by(Agreement.version.desc())
+        .first()
+    )
+    need_user = (
+        latest_user is not None
+        and (user.agreed_user_version is None or user.agreed_user_version < latest_user[0])
+    )
+    need_privacy = (
+        latest_privacy is not None
+        and (user.agreed_privacy_version is None or user.agreed_privacy_version < latest_privacy[0])
+    )
+    return need_user, need_privacy

@@ -9,8 +9,9 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.user import User
 from app.schemas.auth import UserInfo
-from app.middleware.jwt_auth import get_current_user
+from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.config import settings
+from app.routers.auth import _check_agreement_status
 
 router = APIRouter(prefix="/api/user", tags=["用户"])
 
@@ -23,19 +24,22 @@ class UpdateNicknameRequest(BaseModel):
 
 
 @router.get("/profile", response_model=UserInfo)
-async def get_profile(user: User = Depends(get_current_user)):
-    """获取当前用户的昵称和头像"""
+async def get_profile(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """获取当前用户的昵称、头像和协议状态"""
+    need_user, need_privacy = _check_agreement_status(db, user)
     return UserInfo(
         id=user.id,
         nickname=user.nickname,
         avatar_url=user.avatar_url,
+        need_agree_user=need_user,
+        need_agree_privacy=need_privacy,
     )
 
 
 @router.put("/profile", response_model=UserInfo)
 async def update_nickname(
     req: UpdateNicknameRequest,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
     """更新用户昵称"""
@@ -59,7 +63,7 @@ async def update_nickname(
 @router.post("/avatar", response_model=UserInfo)
 async def upload_avatar(
     avatar: UploadFile = File(...),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
     """上传用户头像"""
