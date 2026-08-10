@@ -1,4 +1,8 @@
-FROM python:3.10-slim
+FROM python:3.13-slim
+
+# 配置国内镜像源（apt + pip）
+RUN sed -i 's|http://deb.debian.org|http://mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources \
+    && sed -i 's|http://security.debian.org|http://mirrors.aliyun.com|g' /etc/apt/sources.list.d/debian.sources
 
 # 系统依赖：FFmpeg + 清理工具
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -9,7 +13,8 @@ WORKDIR /app
 
 # 环境变量
 ENV PYTHONUNBUFFERED=1 \
-    PYTHONDONTWRITEBYTECODE=1
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 
 # 先安装依赖（利用 Docker 缓存层）
 COPY requirements.txt .

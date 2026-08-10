@@ -26,9 +26,14 @@ async def lifespan(_app: FastAPI):
     await close_arq_pool()
 
 
+enable_docs = settings.ENABLE_DOCS
+
 app = FastAPI(
     title="言影智剪 API",
-    version="1.0.0",
+    version="1.0.1",
+    docs_url="/docs" if enable_docs else None,
+    redoc_url="/redoc" if enable_docs else None,
+    openapi_url="/openapi.json" if enable_docs else None,
     lifespan=lifespan,
 )
 

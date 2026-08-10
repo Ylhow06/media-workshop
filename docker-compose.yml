@@ -26,13 +26,13 @@ services:
       - ./backend/.env
     environment:
       - REDIS_URL=redis://redis:6379
-      - DATABASE_URL=sqlite:///./media_workshop.db
+      - DATABASE_URL=sqlite:///./db/media_workshop.db
       - UPLOAD_DIR=/data/uploads
       - RESULT_DIR=/data/results
     volumes:
       - uploads_data:/data/uploads
       - results_data:/data/results
-      - sqlite_data:/app
+      - sqlite_data:/app/db
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
       interval: 15s
@@ -57,13 +57,14 @@ services:
       - ./backend/.env
     environment:
       - REDIS_URL=redis://redis:6379
-      - DATABASE_URL=sqlite:///./media_workshop.db
+      - DATABASE_URL=sqlite:///./db/media_workshop.db
+      - ENABLE_DOCS=false
       - UPLOAD_DIR=/data/uploads
       - RESULT_DIR=/data/results
     volumes:
       - uploads_data:/data/uploads
       - results_data:/data/results
-      - sqlite_data:/app
+      - sqlite_data:/app/db
     command: arq app.tasks.process_task.WorkerSettings
 
   nginx:

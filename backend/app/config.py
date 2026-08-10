@@ -36,5 +36,8 @@ class Settings:
     # 数据库
     DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./media_workshop.db")
 
+    # 文档
+    ENABLE_DOCS: bool = os.getenv("ENABLE_DOCS", "true").lower() == "true"
+
 
 settings = Settings()
