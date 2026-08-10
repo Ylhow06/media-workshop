@@ -1,0 +1,7 @@
+{
+  "description": "言影智剪 — AI 音视频处理小程序",
+  "compileType": "miniprogram",
+  "libVersion": "2.25.0",
+  "appid": "请替换为你的小程序AppID",
+  "projectname": "media-workshop"
+}

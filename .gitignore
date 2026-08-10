@@ -68,3 +68,4 @@ miniprogram_npm/
 
 /miniprogram/project.config.json
 /miniprogram/project.private.config.json
+/miniprogram/utils/constants.js
