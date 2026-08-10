@@ -19,7 +19,7 @@ async def get_current_user(
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="无效的登录凭证")
 
-    user = db.query(User).filter_by(id=int(payload["sub"])).first()
+    user: User | None = db.query(User).filter_by(id=int(payload["sub"])).first()
     if not user:
         raise HTTPException(status_code=401, detail="用户不存在")
     return user
@@ -31,24 +31,24 @@ async def require_agreement(
 ) -> User:
     """校验用户已同意协议，未同意返回 403 引导前端弹窗"""
     # 查询最新协议版本
-    latest_user_ver = (
-        db.query(Agreement.version)
+    latest_user: Agreement | None = (
+        db.query(Agreement)
         .filter_by(type="user")
         .order_by(Agreement.version.desc())
         .first()
     )
-    latest_privacy_ver = (
-        db.query(Agreement.version)
+    latest_privacy: Agreement | None = (
+        db.query(Agreement)
         .filter_by(type="privacy")
         .order_by(Agreement.version.desc())
         .first()
     )
 
-    need_user = latest_user_ver is not None and (
-        user.agreed_user_version is None or user.agreed_user_version < latest_user_ver[0]
+    need_user = latest_user is not None and (
+        user.agreed_user_version is None or user.agreed_user_version < latest_user.version
     )
-    need_privacy = latest_privacy_ver is not None and (
-        user.agreed_privacy_version is None or user.agreed_privacy_version < latest_privacy_ver[0]
+    need_privacy = latest_privacy is not None and (
+        user.agreed_privacy_version is None or user.agreed_privacy_version < latest_privacy.version
     )
 
     if need_user or need_privacy:

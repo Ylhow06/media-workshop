@@ -2,16 +2,16 @@ import os
 import uuid
 
 import aiofiles
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
-from app.database import get_db
-from app.models.user import User
-from app.schemas.auth import UserInfo
-from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.config import settings
+from app.database import get_db
+from app.middleware.jwt_auth import get_current_user, require_agreement
+from app.models.user import User
 from app.routers.auth import _check_agreement_status
+from app.schemas.auth import UserInfo
 
 router = APIRouter(prefix="/api/user", tags=["用户"])
 

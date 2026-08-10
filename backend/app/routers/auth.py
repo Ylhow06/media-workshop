@@ -62,24 +62,24 @@ async def login(req: LoginRequest, db: Session = Depends(get_db)):
 
 def _check_agreement_status(db: Session, user: User) -> tuple[bool, bool]:
     """返回 (need_agree_user, need_agree_privacy)"""
-    latest_user = (
-        db.query(Agreement.version)
+    latest_user: Agreement | None = (
+        db.query(Agreement)
         .filter_by(type="user")
         .order_by(Agreement.version.desc())
         .first()
     )
-    latest_privacy = (
-        db.query(Agreement.version)
+    latest_privacy: Agreement | None = (
+        db.query(Agreement)
         .filter_by(type="privacy")
         .order_by(Agreement.version.desc())
         .first()
     )
     need_user = (
         latest_user is not None
-        and (user.agreed_user_version is None or user.agreed_user_version < latest_user[0])
+        and (user.agreed_user_version is None or user.agreed_user_version < latest_user.version)
     )
     need_privacy = (
         latest_privacy is not None
-        and (user.agreed_privacy_version is None or user.agreed_privacy_version < latest_privacy[0])
+        and (user.agreed_privacy_version is None or user.agreed_privacy_version < latest_privacy.version)
     )
     return need_user, need_privacy

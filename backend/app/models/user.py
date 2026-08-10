@@ -1,10 +1,21 @@
-from sqlalchemy import Column, Integer, String, DateTime
-from app.database import Base
 from datetime import datetime, UTC
+
+from sqlalchemy import Column, Integer, String, DateTime
+
+from app.database import Base
 
 
 class User(Base):
     __tablename__ = "users"
+
+    id: int
+    openid: str
+    nickname: str | None
+    avatar_url: str | None
+    agreed_user_version: int | None
+    agreed_privacy_version: int | None
+    created_at: datetime
+    last_login_at: datetime
 
     id                     = Column(Integer, primary_key=True, autoincrement=True)
     openid                 = Column(String(64), unique=True, nullable=False, index=True)

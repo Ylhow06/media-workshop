@@ -1,10 +1,19 @@
-from sqlalchemy import Column, Integer, String, Text, DateTime
-from app.database import Base
 from datetime import datetime, UTC
+
+from sqlalchemy import Column, Integer, String, Text, DateTime
+
+from app.database import Base
 
 
 class Agreement(Base):
     __tablename__ = "agreements"
+
+    id: int
+    type: str
+    version: int
+    title: str
+    content: str
+    created_at: datetime
 
     id         = Column(Integer, primary_key=True, autoincrement=True)
     type       = Column(String(16), nullable=False, index=True, comment="user | privacy")

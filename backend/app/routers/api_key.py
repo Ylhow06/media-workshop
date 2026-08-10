@@ -39,7 +39,7 @@ async def get_api_key_status(
 @router.post("/verify", response_model=APIKeyVerifyResponse)
 async def verify_key(
     req: APIKeyVerifyRequest,
-    user: User = Depends(get_current_user),
+    _user: User = Depends(get_current_user),
 ):
     """验证 API Key 是否有效（调用 DeepSeek 接口测试）"""
     valid, message = await verify_api_key(req.api_key)

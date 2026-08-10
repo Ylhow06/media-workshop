@@ -11,10 +11,10 @@ from arq.connections import RedisSettings
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models.task import Task
 from app.models.api_key import APIKey
+from app.models.task import Task
+from app.services.deepseek_service import get_operation_params
 from app.services.encryption_service import decrypt
-from app.services.deepseek_service import get_operation_params, UNSUPPORTED_MESSAGE
 from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg
 
 logger = logging.getLogger(__name__)
@@ -149,7 +149,7 @@ async def process_media_task(ctx, task_id: str):
         db.close()
 
 
-async def cleanup_result_file(ctx, file_path: str):
+async def cleanup_result_file(_ctx, file_path: str):
     """延迟清理结果文件（由 _schedule_cleanup 入队）"""
     _safe_remove(file_path)
 

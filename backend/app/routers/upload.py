@@ -25,7 +25,7 @@ class UploadResponse(BaseModel):
 @router.post("", response_model=UploadResponse)
 async def upload_file(
     file: UploadFile = File(...),
-    user: User = Depends(get_current_user),
+    _user: User = Depends(get_current_user),
 ):
     """上传音视频文件，校验大小后保存到 uploads 目录"""
     # 1. 校验扩展名

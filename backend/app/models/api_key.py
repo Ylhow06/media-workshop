@@ -1,10 +1,18 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
-from app.database import Base
 from datetime import datetime, UTC
+
+from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+
+from app.database import Base
 
 
 class APIKey(Base):
     __tablename__ = "api_keys"
+
+    id: int
+    user_id: int
+    encrypted_key: str
+    created_at: datetime
+    updated_at: datetime
 
     id            = Column(Integer, primary_key=True, autoincrement=True)
     user_id       = Column(Integer, ForeignKey("users.id"), unique=True, nullable=False)

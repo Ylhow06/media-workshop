@@ -87,7 +87,7 @@ async def create_task(
 
 @router.get("", response_model=TaskListResponse)
 async def list_tasks(
-    filter: str = Query(default="all", description="筛选: all/video/audio"),
+    file_filter: str = Query(default="all", alias="filter", description="筛选: all/video/audio"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     user: User = Depends(get_current_user),
@@ -97,7 +97,7 @@ async def list_tasks(
     query = db.query(Task).filter(Task.user_id == user.id)
 
     # 按文件类型筛选
-    if filter == "video":
+    if file_filter == "video":
         query = query.filter(Task.original_filename.like("%.mp4%") |
                             Task.original_filename.like("%.avi%") |
                             Task.original_filename.like("%.mov%") |
@@ -105,7 +105,7 @@ async def list_tasks(
                             Task.original_filename.like("%.flv%") |
                             Task.original_filename.like("%.wmv%") |
                             Task.original_filename.like("%.webm%"))
-    elif filter == "audio":
+    elif file_filter == "audio":
         query = query.filter(Task.original_filename.like("%.mp3%") |
                             Task.original_filename.like("%.wav%") |
                             Task.original_filename.like("%.aac%") |

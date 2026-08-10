@@ -16,7 +16,7 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s | %(mes
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(_app: FastAPI):
     # 启动时：初始化数据库 + seed → arq 连接池
     init_db()
     _seed_agreements()
@@ -33,7 +33,7 @@ app = FastAPI(
 )
 
 app.add_middleware(
-    CORSMiddleware,
+    CORSMiddleware,  # type: ignore[arg-type]
     allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
@@ -62,7 +62,7 @@ def _seed_agreements():
     db = SessionLocal()
     try:
         # 查出每种协议在 DB 中的最高版本
-        existing = {}
+        existing: dict[str, int] = {}
         for row in db.query(Agreement.type, Agreement.version).all():
             existing[row[0]] = max(existing.get(row[0], 0), row[1])
 

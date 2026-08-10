@@ -1,10 +1,29 @@
-from sqlalchemy import Column, Integer, String, DateTime, Text, ForeignKey
-from app.database import Base
 from datetime import datetime, UTC
+
+from sqlalchemy import Column, Integer, String, DateTime, Text, ForeignKey
+
+from app.database import Base
 
 
 class Task(Base):
     __tablename__ = "tasks"
+
+    id: int
+    user_id: int
+    task_id: str
+    original_filename: str
+    file_size: int
+    input_path: str
+    task_description: str
+    operation_type: str | None
+    ai_params: str | None
+    ffmpeg_command: str | None
+    status: str
+    error_message: str | None
+    result_path: str | None
+    result_size: int | None
+    created_at: datetime
+    completed_at: datetime | None
 
     id                = Column(Integer, primary_key=True, autoincrement=True)
     user_id           = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)

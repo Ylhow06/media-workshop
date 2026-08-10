@@ -52,7 +52,7 @@ def override_get_db():
 
 
 # 覆盖 FastAPI 的数据库依赖
-app.dependency_overrides[get_db] = override_get_db
+app.dependency_overrides[get_db] = override_get_db  # type: ignore[attr-defined]
 
 
 @pytest.fixture(autouse=True)

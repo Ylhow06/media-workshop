@@ -56,7 +56,4 @@ async def download_result(
         path=task.result_path,
         filename=task.original_filename or f"{task_id}{ext}",
         media_type=media_type,
-        headers={
-            "Content-Disposition": f'attachment; filename="{task.original_filename or task_id + ext}"',
-        },
     )
