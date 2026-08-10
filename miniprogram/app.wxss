@@ -26,11 +26,8 @@ page {
   color: var(--text-color);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-}
 
-/* ── 安全区域适配 ── */
-page {
-  padding-bottom: constant(safe-area-inset-bottom);
+  /* 安全区域适配 */
   padding-bottom: env(safe-area-inset-bottom);
 }
 

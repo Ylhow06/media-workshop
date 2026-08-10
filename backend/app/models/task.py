@@ -1,6 +1,6 @@
 from sqlalchemy import Column, Integer, String, DateTime, Text, ForeignKey
 from app.database import Base
-from datetime import datetime
+from datetime import datetime, UTC
 
 
 class Task(Base):
@@ -20,5 +20,5 @@ class Task(Base):
     error_message     = Column(Text)
     result_path       = Column(String(512))
     result_size       = Column(Integer)
-    created_at        = Column(DateTime, default=datetime.utcnow)
+    created_at        = Column(DateTime, default=lambda: datetime.now(UTC))
     completed_at      = Column(DateTime)

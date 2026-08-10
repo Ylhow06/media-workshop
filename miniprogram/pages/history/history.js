@@ -1,6 +1,6 @@
 // pages/history/history.js
 const app = getApp();
-const { formatSize } = require('../../utils/format');
+const { formatSize, formatTime } = require('../../utils/format');
 
 Page({
   data: {
@@ -35,6 +35,7 @@ Page({
         ...t,
         fileSizeText: formatSize(t.file_size),
         resultSizeText: t.result_size ? formatSize(t.result_size) : '',
+        createdAtText: formatTime(t.created_at),
       }));
       this.setData({
         tasks: reset ? items : [...this.data.tasks, ...items],

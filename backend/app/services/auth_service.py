@@ -1,5 +1,5 @@
 import jwt
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, UTC
 from app.config import settings
 
 
@@ -8,8 +8,8 @@ def create_token(openid: str, user_id: int) -> str:
     payload = {
         "sub": str(user_id),
         "openid": openid,
-        "iat": datetime.utcnow(),
-        "exp": datetime.utcnow() + timedelta(hours=settings.JWT_EXPIRE_HOURS),
+        "iat": datetime.now(UTC),
+        "exp": datetime.now(UTC) + timedelta(hours=settings.JWT_EXPIRE_HOURS),
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm="HS256")
 

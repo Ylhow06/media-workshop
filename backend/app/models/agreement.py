@@ -1,6 +1,6 @@
 from sqlalchemy import Column, Integer, String, Text, DateTime
 from app.database import Base
-from datetime import datetime
+from datetime import datetime, UTC
 
 
 class Agreement(Base):
@@ -11,4 +11,4 @@ class Agreement(Base):
     version    = Column(Integer, nullable=False, comment="协议版本号，递增")
     title      = Column(String(128), nullable=False, comment="协议标题")
     content    = Column(Text, nullable=False, comment="协议正文（Markdown）")
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=lambda: datetime.now(UTC))

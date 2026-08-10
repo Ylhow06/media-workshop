@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, UTC
 from urllib.parse import urlparse
 
 from arq.connections import RedisSettings
@@ -57,7 +57,7 @@ async def process_media_task(ctx, task_id: str):
         if not api_key_record:
             task.status = "failed"
             task.error_message = "API Key 未配置"
-            task.completed_at = datetime.utcnow()
+            task.completed_at = datetime.now(UTC)
             db.commit()
             _safe_remove(task.input_path)
             return
@@ -81,7 +81,7 @@ async def process_media_task(ctx, task_id: str):
                 if attempt == 1:
                     task.status = "failed"
                     task.error_message = f"AI 服务暂时不可用: {str(e)}"
-                    task.completed_at = datetime.utcnow()
+                    task.completed_at = datetime.now(UTC)
                     db.commit()
                     _safe_remove(task.input_path)
                     return
@@ -104,7 +104,7 @@ async def process_media_task(ctx, task_id: str):
         except ValueError as e:
             task.status = "failed"
             task.error_message = str(e)
-            task.completed_at = datetime.utcnow()
+            task.completed_at = datetime.now(UTC)
             db.commit()
             _safe_remove(task.input_path)
             return
@@ -124,7 +124,7 @@ async def process_media_task(ctx, task_id: str):
             task.status = "failed"
             task.error_message = error
 
-        task.completed_at = datetime.utcnow()
+        task.completed_at = datetime.now(UTC)
         db.commit()
 
         # 9. 立即删除原始文件
@@ -141,7 +141,7 @@ async def process_media_task(ctx, task_id: str):
             if task:
                 task.status = "failed"
                 task.error_message = f"系统异常: {str(e)}"
-                task.completed_at = datetime.utcnow()
+                task.completed_at = datetime.now(UTC)
                 db.commit()
         except Exception:
             pass

@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from datetime import datetime
+from datetime import datetime, UTC
 
 from app.database import get_db
 from app.models.user import User
@@ -38,7 +38,7 @@ async def login(req: LoginRequest, db: Session = Depends(get_db)):
         db.refresh(user)
     else:
         # 同一 openid 重复登录，更新 last_login_at
-        user.last_login_at = datetime.utcnow()
+        user.last_login_at = datetime.now(UTC)
         db.commit()
         db.refresh(user)
 

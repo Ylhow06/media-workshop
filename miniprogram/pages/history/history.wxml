@@ -31,7 +31,7 @@
       </view>
       <text class="task-desc">{{item.task_description}}</text>
       <view class="task-meta">
-        <text>{{item.created_at}}</text>
+        <text>{{item.createdAtText}}</text>
         <text class="meta-size">源文件: {{item.fileSizeText || '—'}}</text>
         <text class="meta-size" wx:if="{{item.resultSizeText}}">结果: {{item.resultSizeText}}</text>
       </view>

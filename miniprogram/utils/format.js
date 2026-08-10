@@ -66,6 +66,18 @@ function markdownToHtml(md) {
   return result.join('');
 }
 
+/** 将 UTC ISO 时间字符串转为北京时间 yyyy-MM-dd HH:mm:ss */
+function formatTime(isoString) {
+  if (!isoString) return '';
+  // 判断是否已带时区信息（+00:00、Z 等）
+  const hasTz = /[Z+\-]\d{2}:\d{2}$/.test(isoString) || isoString.endsWith('Z');
+  // 无时区的裸字符串视为 UTC，补上 +00:00 避免 JS 误当成本地时间
+  const d = hasTz ? new Date(isoString) : new Date(isoString + '+00:00');
+  if (isNaN(d.getTime())) return isoString;
+  const pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
 /** 行内样式：加粗、内联代码 */
 function inline(text) {
   // 加粗 **text**
@@ -75,4 +87,4 @@ function inline(text) {
   return text;
 }
 
-module.exports = { formatSize, markdownToHtml };
+module.exports = { formatSize, formatTime, markdownToHtml };

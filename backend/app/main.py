@@ -1,5 +1,6 @@
 import logging
 from contextlib import asynccontextmanager
+from datetime import datetime, UTC
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -65,7 +66,7 @@ def _seed_agreements():
         for row in db.query(Agreement.type, Agreement.version).all():
             existing[row[0]] = max(existing.get(row[0], 0), row[1])
 
-        now = __import__("datetime").datetime.utcnow()
+        now = datetime.now(UTC)
         inserted = 0
         for a_type, version, title, content in AGREEMENT_SEEDS:
             if version > existing.get(a_type, 0):
