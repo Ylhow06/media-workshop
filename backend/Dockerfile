@@ -1,4 +1,4 @@
-FROM python:3.10-slim
+FROM python:3.13-slim
 
 # 系统依赖：FFmpeg + 清理工具
 RUN apt-get update && apt-get install -y --no-install-recommends \
