@@ -4,8 +4,8 @@ module.exports = {
   // BASE_URL: 'http://localhost:8000',
 
   // 真机测试内网地址
-  BASE_URL: 'http://10.44.235.204:8000',
-
+  // BASE_URL: 'http://10.44.235.204:8000',
+  BASE_URL: 'http://192.168.5.72:8000',
   // 文件大小限制（字节）
   MAX_VIDEO_SIZE: 200 * 1024 * 1024,  // 200MB
   MAX_AUDIO_SIZE: 50 * 1024 * 1024,   // 50MB

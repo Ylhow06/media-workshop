@@ -89,29 +89,23 @@
 
 .task-status {
   font-size: 22rpx;
-  padding: 4rpx 16rpx;
-  border-radius: 20rpx;
   font-weight: 500;
 }
 
 .status-pending {
   color: var(--warning-color);
-  background: #FFF7E6;
 }
 
 .status-processing {
   color: var(--primary-color);
-  background: var(--primary-light);
 }
 
 .status-success {
   color: var(--success-color);
-  background: #F0FFF4;
 }
 
 .status-failed {
   color: var(--error-color);
-  background: #FFF1F0;
 }
 
 .task-desc {
@@ -177,10 +171,31 @@
 
 .detail-actions {
   display: flex;
-  gap: 16rpx;
+  align-items: center;
+  justify-content: space-between;
   margin-top: 20rpx;
   padding-top: 16rpx;
   border-top: 1rpx solid var(--border-light);
+}
+
+.left-actions {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.right-actions {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.expired-tip {
+  font-size: 22rpx;
+  color: var(--text-muted);
+  background: #F5F5F5;
+  padding: 6rpx 16rpx;
+  border-radius: 8rpx;
 }
 
 /* ── 加载更多 ── */

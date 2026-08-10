@@ -55,9 +55,14 @@
           <text class="detail-value error-value">{{item._detail.error_message}}</text>
         </view>
         <view class="detail-actions">
-          <button wx:if="{{item.status === 'success'}}" size="mini" type="primary" bindtap="downloadFile" data-id="{{item.task_id}}">下载</button>
-          <button wx:if="{{item.status === 'failed'}}" size="mini" bindtap="retryTask" data-id="{{item.task_id}}">重试</button>
-          <button size="mini" type="warn" bindtap="deleteTask" data-id="{{item.task_id}}">删除</button>
+          <view class="left-actions">
+            <button wx:if="{{item.status === 'success' && !item.result_expired}}" size="mini" type="primary" bindtap="downloadFile" data-id="{{item.task_id}}">下载</button>
+            <text wx:if="{{item.status === 'success' && item.result_expired}}" class="expired-tip">文件已被清理</text>
+            <button wx:if="{{item.status === 'failed'}}" size="mini" bindtap="retryTask" data-id="{{item.task_id}}">重试</button>
+          </view>
+          <view class="right-actions">
+            <button size="mini" type="warn" bindtap="deleteTask" data-id="{{item.task_id}}">删除</button>
+          </view>
         </view>
       </view>
     </view>

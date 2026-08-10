@@ -93,7 +93,15 @@ Page({
             fail: () => wx.showToast({ title: '打开文件失败', icon: 'none' }),
           });
         } else {
-          wx.showToast({ title: '下载失败', icon: 'none' });
+          // 读取错误响应体，获取具体错误信息
+          const fs = wx.getFileSystemManager();
+          try {
+            const data = fs.readFileSync(res.tempFilePath, 'utf8');
+            const err = JSON.parse(data);
+            wx.showToast({ title: err.detail || '下载失败', icon: 'none' });
+          } catch (e) {
+            wx.showToast({ title: '下载失败', icon: 'none' });
+          }
         }
       },
       fail: () => {

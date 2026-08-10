@@ -131,7 +131,7 @@ async def list_tasks(
             operation_type=t.operation_type,
             file_size=t.file_size,
             result_size=t.result_size,
-            result_expired=False,
+            result_expired=(t.status == "success" and t.result_path and not os.path.isfile(t.result_path)),
             created_at=t.created_at,
         )
         for t in tasks
@@ -180,7 +180,7 @@ async def get_task(
         ffmpeg_command=display_cmd,
         error_message=task.error_message,
         result_size=task.result_size,
-        result_expired=False,
+        result_expired=(task.status == "success" and task.result_path and not os.path.isfile(task.result_path)),
         created_at=task.created_at,
         completed_at=task.completed_at,
     )

@@ -31,8 +31,11 @@ async def download_result(
     if task.status != "success":
         raise HTTPException(status_code=404, detail="结果文件不存在或尚未处理完成")
 
-    if not task.result_path or not os.path.isfile(task.result_path):
-        raise HTTPException(status_code=404, detail="结果文件已过期或不存在")
+    if not task.result_path:
+        raise HTTPException(status_code=404, detail="结果文件不存在或尚未处理完成")
+
+    if not os.path.isfile(task.result_path):
+        raise HTTPException(status_code=404, detail="文件已被清理，结果文件仅保留30分钟")
 
     # 确定 Content-Type
     _, ext = os.path.splitext(task.result_path)
