@@ -39,5 +39,18 @@ class Settings:
     # 文档
     ENABLE_DOCS: bool = os.getenv("ENABLE_DOCS", "true").lower() == "true"
 
+    # v1.1.0 新增：水印字体路径
+    WATERMARK_FONT_PATH: str = os.getenv(
+        "WATERMARK_FONT_PATH",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    )
+    WATERMARK_FONT_PATH_CJK: str = os.getenv(
+        "WATERMARK_FONT_PATH_CJK",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+    )
+
+    # v1.1.0 新增：压缩 CRF 映射
+    COMPRESS_QUALITY_CRF: dict[str, int] = {"low": 35, "medium": 28, "high": 23}
+
 
 settings = Settings()
