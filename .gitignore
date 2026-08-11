@@ -62,6 +62,9 @@ coverage.xml
 # ===== Docker (future) =====
 # docker-compose.override.yml
 
+# ===== SSL =====
+deploy/ssl/
+
 # ===== Node / MiniProgram Build =====
 node_modules/
 miniprogram_npm/
@@ -69,3 +72,8 @@ miniprogram_npm/
 /miniprogram/project.config.json
 /miniprogram/project.private.config.json
 /miniprogram/utils/constants.js
+
+# ===== Sensitive =====
+*.pem
+*.key
+*.crt

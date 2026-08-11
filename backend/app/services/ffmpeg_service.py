@@ -116,32 +116,61 @@ def _build_extract_audio(input_path: str, output_path: str, _params: dict) -> li
 
 # ── v1.1.0 新增 ──
 
+def _render_watermark_image(
+    text: str, font_path: str, font_size: int, output_path: str
+) -> tuple[int, int]:
+    """使用 PIL 渲染水印文字为透明 PNG，返回 (宽度, 高度)。"""
+    from PIL import Image, ImageDraw, ImageFont
+
+    try:
+        font = ImageFont.truetype(font_path, font_size)
+    except OSError:
+        font = ImageFont.load_default()
+
+    # 测量文字尺寸
+    temp_img = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
+    temp_draw = ImageDraw.Draw(temp_img)
+    bbox = temp_draw.textbbox((0, 0), text, font=font)
+    text_w = int(bbox[2] - bbox[0])
+    text_h = int(bbox[3] - bbox[1])
+
+    # 创建透明 PNG（白色 50% 透明度）
+    padding = 4
+    img = Image.new("RGBA", (text_w + padding * 2, text_h + padding * 2), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    draw.text((padding, padding), text, font=font, fill=(255, 255, 255, 128))
+    img.save(output_path, "PNG")
+    return int(text_w + padding * 2), int(text_h + padding * 2)
+
+
 def _build_add_watermark(input_path: str, output_path: str, params: dict) -> list[str]:
+    """使用 PIL 渲染水印图片 + ffmpeg overlay 叠加（避免 Windows drawtext 崩溃）。
+
+    overlay 滤镜使用 main_w/main_h/overlay_w/overlay_h 内部变量，
+    无需 ffprobe 获取视频尺寸。
+    """
     text = params["text"]
     position = params.get("position", "bottom_right")
     font_size = params.get("font_size", 24)
 
-    # 中文字体自动选择
     has_cjk = any('\u4e00' <= c <= '\u9fff' for c in text)
     font_path = settings.WATERMARK_FONT_PATH_CJK if has_cjk else settings.WATERMARK_FONT_PATH
 
+    wm_path = output_path.replace(".mp4", "_wm.png")
+    _render_watermark_image(text, font_path, font_size, wm_path)
+
     margin = 20
     pos_map = {
-        "top_left":     f"x={margin}:y={margin}",
-        "top_right":    f"x=w-tw-{margin}:y={margin}",
-        "bottom_left":  f"x={margin}:y=h-th-{margin}",
-        "bottom_right": f"x=w-tw-{margin}:y=h-th-{margin}",
-        "center":       "x=(w-tw)/2:y=(h-th)/2",
+        "top_left":     f"overlay={margin}:{margin}",
+        "top_right":    f"overlay=main_w-overlay_w-{margin}:{margin}",
+        "bottom_left":  f"overlay={margin}:main_h-overlay_h-{margin}",
+        "bottom_right": f"overlay=main_w-overlay_w-{margin}:main_h-overlay_h-{margin}",
+        "center":       "overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2",
     }
 
-    drawtext = (
-        f"drawtext=fontfile='{font_path}':"
-        f"text='{text}':"
-        f"fontsize={font_size}:"
-        f"fontcolor=white@0.5:"
-        f"{pos_map[position]}"
-    )
-    return ["ffmpeg", "-y", "-i", input_path, "-vf", drawtext,
+    overlay_expr = pos_map.get(position, pos_map["bottom_right"])
+    return ["ffmpeg", "-y", "-i", input_path, "-i", wm_path,
+            "-filter_complex", overlay_expr,
             "-c:v", "libx264", "-c:a", "aac", output_path]
 
 
@@ -320,12 +349,20 @@ async def run_ffmpeg(cmd: list[str]) -> tuple[bool, str]:
         if process.returncode == 0:
             return True, ""
         else:
-            # 提取 stderr 最后几行作为错误信息
+            # 提取 stderr 中的关键错误信息
             stderr_text = stderr.decode("utf-8", errors="replace").strip()
             stderr_lines = stderr_text.split("\n")
-            # 取最后 3 行非空行作为关键错误
-            key_lines = [l for l in stderr_lines if l.strip()]
-            error = "\n".join(key_lines[-3:]) if key_lines else "未知错误"
+            # 搜索含 error/fail/Unable/Invalid/No such 的行作为关键错误
+            error_keywords = ["error", "fail", "unable", "invalid", "no such", "cannot", "denied"]
+            key_lines = [
+                line for line in stderr_lines
+                if any(kw in line.lower() for kw in error_keywords)
+            ]
+            if not key_lines:
+                # 回退：取最后 5 行非空行
+                non_empty = [l for l in stderr_lines if l.strip()]
+                key_lines = non_empty[-5:] if non_empty else ["未知错误"]
+            error = "\n".join(key_lines)
             return False, error
 
     except FileNotFoundError:

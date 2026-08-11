@@ -127,10 +127,14 @@ async def process_media_task(ctx, task_id: str):
         task.completed_at = datetime.now(UTC)
         db.commit()
 
-        # 9. 立即删除原始文件
+        # 9. 清理水印临时图片
+        if operation == "add_watermark":
+            _safe_remove(output_path.replace(".mp4", "_wm.png"))
+
+        # 10. 立即删除原始文件
         _safe_remove(task.input_path)
 
-        # 10. 成功后安排结果文件 30 分钟后自动删除
+        # 11. 成功后安排结果文件 30 分钟后自动删除
         if success:
             await _schedule_cleanup(ctx, output_path)
 

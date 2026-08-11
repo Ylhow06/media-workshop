@@ -183,14 +183,14 @@ class TestNewBuilders:
 
     @pytest.mark.asyncio
     async def test_add_watermark(self, ffmpeg_dirs):
-        """add_watermark → cmd 含 drawtext、-vf、libx264"""
+        """add_watermark → cmd 含 overlay、-filter_complex、libx264"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
         cmd, out = await build_ffmpeg_command(
             test_input, result_dir, self.TASK_ID,
             "add_watermark", {"text": "test", "position": "bottom_right"},
         )
-        assert "drawtext" in str(cmd)
-        assert "-vf" in cmd
+        assert "overlay" in str(cmd)
+        assert "-filter_complex" in cmd
         assert "libx264" in cmd
         assert out.endswith(".mp4")
 

@@ -22,13 +22,16 @@ from app.tasks import get_arq_pool
 
 
 def _sanitize_ffmpeg(cmd: str | None, input_path: str | None, result_path: str | None) -> str | None:
-    """将 ffmpeg 命令中的实际文件路径替换为 input/output 占位符"""
+    """将 ffmpeg 命令中的实际文件路径替换为 input/output/watermark 占位符"""
     if not cmd:
         return None
     if input_path:
         cmd = cmd.replace(input_path, "input")
     if result_path:
         cmd = cmd.replace(result_path, "output")
+        # 同时脱敏水印临时 PNG 路径（PIL+overlay 方案生成）
+        wm_path = result_path.replace(".mp4", "_wm.png")
+        cmd = cmd.replace(wm_path, "watermark")
     return cmd
 
 
