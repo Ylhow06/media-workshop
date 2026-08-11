@@ -43,6 +43,36 @@
         <text class="op-desc">从视频中提取音频轨道</text>
         <text class="op-example">"提取视频中的音频"</text>
       </view>
+      <view class="op-item">
+        <text class="op-name">添加文字水印</text>
+        <text class="op-desc">在视频上叠加文字，支持指定位置和字号</text>
+        <text class="op-example">"在右下角加'我的账号'水印"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">调整播放速度</text>
+        <text class="op-desc">加快或减慢播放速度，同时调整音视频</text>
+        <text class="op-example">"把视频加速2倍"、"放慢一半"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">旋转/翻转</text>
+        <text class="op-desc">旋转画面方向或水平/垂直镜像翻转</text>
+        <text class="op-example">"旋转90度"、"水平翻转"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">调整音量</text>
+        <text class="op-desc">增大或减小音量，支持静音</text>
+        <text class="op-example">"音量调大一倍"、"静音"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">压缩视频</text>
+        <text class="op-desc">减小视频文件体积，方便分享</text>
+        <text class="op-example">"压到50MB以下"、"视频体积小一点"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">裁剪画面</text>
+        <text class="op-desc">居中裁剪到指定宽高比</text>
+        <text class="op-example">"裁成16:9"、"裁成正方形"</text>
+      </view>
     </view>
   </view>
 

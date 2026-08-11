@@ -17,7 +17,7 @@
   <view class="input-card">
     <textarea
       class="task-input"
-      placeholder="描述你想做的处理，例如：把这个视频转成MP3格式 / 裁剪前10秒 / 调整分辨率为720p"
+      placeholder="描述你想做的处理，例如：转MP3 / 裁剪前10秒 / 加水印 / 慢放 / 旋转 / 调音量 / 压缩 / 裁成16:9"
       value="{{description}}"
       bindinput="onInputChange"
       auto-height

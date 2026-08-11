@@ -8,8 +8,8 @@ Page({
         a: 'API Key 是 DeepSeek 的访问凭证。请前往 platform.deepseek.com 注册并创建 API Key，然后在"我的"页面填入即可。'
       },
       {
-        q: '支持哪些文件格式？',
-        a: '视频支持 MP4、AVI、MOV、MKV 等常见格式；音频支持 MP3、WAV、AAC、FLAC 等格式。'
+        q: '支持哪些文件格式和操作？',
+        a: '视频支持 MP4、AVI、MOV、MKV 等格式；音频支持 MP3、WAV、AAC、FLAC 等格式。支持 10 种操作：格式转换、裁剪、分辨率调整、提取音频、添加水印、调速、旋转/翻转、调音量、压缩、裁剪画面。'
       },
       {
         q: '文件大小有限制吗？',

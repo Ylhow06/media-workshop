@@ -17,7 +17,7 @@ Page({
     statusText: '',
     resultInfo: '',
     errorMessage: '',
-    tags: ['转成MP3', '裁剪前30秒', '调整分辨率为720p', '提取音频'],
+    tags: ['转成MP3', '裁剪前30秒', '添加文字水印', '慢放', '旋转90°', '加大音量', '压缩视频', '裁成16:9'],
     pollTimer: null
   },
 
