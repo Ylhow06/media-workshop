@@ -10,9 +10,11 @@ from app.services.deepseek_service import (
 )
 
 
-def _build_mock_response(operation, **extra_params):
-    """构建模拟的 DeepSeek API 响应的 httpx Response mock"""
-    params = {"operation": operation, **extra_params}
+def _build_mock_response(tool_name: str, **params):
+    """构建模拟的 DeepSeek API 响应的 httpx Response mock。
+
+    v1.1.0: tool_name 直接作为 function name，不再嵌套 operation 字段。
+    """
     body = {
         "choices": [
             {
@@ -20,7 +22,7 @@ def _build_mock_response(operation, **extra_params):
                     "tool_calls": [
                         {
                             "function": {
-                                "name": "execute_media_task",
+                                "name": tool_name,
                                 "arguments": json.dumps(params, ensure_ascii=False),
                             }
                         }
@@ -45,7 +47,9 @@ def _build_mock_client(mock_response):
 
 
 class TestOperationParams:
-    """参数解析测试（四种操作 + 异常场景）"""
+    """参数解析测试（10 种操作 + 异常场景）"""
+
+    # ── v1.0.0 保留 ──
 
     @pytest.mark.asyncio
     async def test_convert_format_mp3(self):
@@ -137,10 +141,122 @@ class TestOperationParams:
         assert operation == "extract_audio"
         assert params == {}
 
+    # ── v1.1.0 新增 ──
+
+    @pytest.mark.asyncio
+    async def test_add_watermark(self):
+        """'添加水印' → add_watermark"""
+        mock_resp = _build_mock_response(
+            "add_watermark", text="test", position="bottom_right"
+        )
+        mock_client = _build_mock_client(mock_resp)
+
+        with patch(
+            "app.services.deepseek_service.httpx.AsyncClient",
+            return_value=mock_client,
+        ):
+            operation, params = await get_operation_params(
+                "sk-test", "在右下角添加test水印", "video.mp4"
+            )
+
+        assert operation == "add_watermark"
+        assert params["text"] == "test"
+
+    @pytest.mark.asyncio
+    async def test_change_speed(self):
+        """'加速2倍' → change_speed"""
+        mock_resp = _build_mock_response("change_speed", speed=2.0)
+        mock_client = _build_mock_client(mock_resp)
+
+        with patch(
+            "app.services.deepseek_service.httpx.AsyncClient",
+            return_value=mock_client,
+        ):
+            operation, params = await get_operation_params(
+                "sk-test", "把视频加速2倍", "video.mp4"
+            )
+
+        assert operation == "change_speed"
+        assert params["speed"] == 2.0
+
+    @pytest.mark.asyncio
+    async def test_rotate(self):
+        """'旋转90度' → rotate"""
+        mock_resp = _build_mock_response("rotate", action="rotate_90")
+        mock_client = _build_mock_client(mock_resp)
+
+        with patch(
+            "app.services.deepseek_service.httpx.AsyncClient",
+            return_value=mock_client,
+        ):
+            operation, params = await get_operation_params(
+                "sk-test", "旋转90度", "video.mp4"
+            )
+
+        assert operation == "rotate"
+        assert params["action"] == "rotate_90"
+
+    @pytest.mark.asyncio
+    async def test_adjust_volume(self):
+        """'音量调低一半' → adjust_volume"""
+        mock_resp = _build_mock_response("adjust_volume", volume=0.5)
+        mock_client = _build_mock_client(mock_resp)
+
+        with patch(
+            "app.services.deepseek_service.httpx.AsyncClient",
+            return_value=mock_client,
+        ):
+            operation, params = await get_operation_params(
+                "sk-test", "音量调低一半", "audio.mp3"
+            )
+
+        assert operation == "adjust_volume"
+        assert params["volume"] == 0.5
+
+    @pytest.mark.asyncio
+    async def test_compress(self):
+        """'压缩视频' → compress"""
+        mock_resp = _build_mock_response("compress", quality="high")
+        mock_client = _build_mock_client(mock_resp)
+
+        with patch(
+            "app.services.deepseek_service.httpx.AsyncClient",
+            return_value=mock_client,
+        ):
+            operation, params = await get_operation_params(
+                "sk-test", "视频体积太大了帮忙压一下", "video.mp4"
+            )
+
+        assert operation == "compress"
+        assert params["quality"] == "high"
+
+    @pytest.mark.asyncio
+    async def test_crop(self):
+        """'裁成16:9' → crop"""
+        mock_resp = _build_mock_response("crop", aspect_ratio="16:9")
+        mock_client = _build_mock_client(mock_resp)
+
+        with patch(
+            "app.services.deepseek_service.httpx.AsyncClient",
+            return_value=mock_client,
+        ):
+            operation, params = await get_operation_params(
+                "sk-test", "裁成16:9", "video.mp4"
+            )
+
+        assert operation == "crop"
+        assert params["aspect_ratio"] == "16:9"
+
+    # ── 异常场景 ──
+
     @pytest.mark.asyncio
     async def test_unsupported_operation(self):
-        """不支持的操作 → ValueError"""
-        mock_resp = _build_mock_response("unsupported")
+        """不支持的操作（无 tool_calls） → ValueError(UNSUPPORTED_MESSAGE)"""
+        mock_resp = MagicMock()
+        mock_resp.json.return_value = {
+            "choices": [{"message": {"content": "暂不支持此操作"}}]
+        }
+        mock_resp.raise_for_status = MagicMock()
         mock_client = _build_mock_client(mock_resp)
 
         with patch(
@@ -169,7 +285,7 @@ class TestOperationParams:
 
     @pytest.mark.asyncio
     async def test_no_tool_calls(self):
-        """API 返回无 tool_calls → ValueError"""
+        """API 返回无 tool_calls → ValueError(UNSUPPORTED_MESSAGE)"""
         mock_resp = MagicMock()
         mock_resp.json.return_value = {
             "choices": [{"message": {"content": "没有工具调用"}}]
@@ -181,5 +297,5 @@ class TestOperationParams:
             "app.services.deepseek_service.httpx.AsyncClient",
             return_value=mock_client,
         ):
-            with pytest.raises(ValueError, match="未生成处理参数"):
+            with pytest.raises(ValueError, match=UNSUPPORTED_MESSAGE):
                 await get_operation_params("sk-test", "测试", "test.mp4")

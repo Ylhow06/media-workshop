@@ -3,6 +3,7 @@
 import os
 import tempfile
 import pytest
+from unittest.mock import patch, AsyncMock
 
 from app.config import settings
 from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg
@@ -38,10 +39,11 @@ class TestBuildFFmpegCommand:
 
     TASK_ID = "abc123def456"
 
-    def test_convert_format_mp4_to_mp3(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_convert_format_mp4_to_mp3(self, ffmpeg_dirs):
         """convert_format mp4→mp3"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out = build_ffmpeg_command(
+        cmd, out = await build_ffmpeg_command(
             test_input, result_dir, self.TASK_ID,
             "convert_format", {"output_format": "mp3"},
         )
@@ -53,20 +55,22 @@ class TestBuildFFmpegCommand:
         assert out.endswith(".mp3")
         assert self.TASK_ID in out
 
-    def test_convert_format_to_mp4(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_convert_format_to_mp4(self, ffmpeg_dirs):
         """convert_format → mp4"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out = build_ffmpeg_command(
+        cmd, out = await build_ffmpeg_command(
             test_input, result_dir, self.TASK_ID,
             "convert_format", {"output_format": "mp4"},
         )
         assert "libx264" in cmd
         assert out.endswith(".mp4")
 
-    def test_trim_with_start_and_duration(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_trim_with_start_and_duration(self, ffmpeg_dirs):
         """trim start=10s duration=30s"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out = build_ffmpeg_command(
+        cmd, out = await build_ffmpeg_command(
             test_input, result_dir, self.TASK_ID,
             "trim", {"start_time": "00:00:10", "duration": "00:00:30"},
         )
@@ -76,10 +80,11 @@ class TestBuildFFmpegCommand:
         assert "00:00:30" in cmd
         assert "-c" in cmd and "copy" in cmd
 
-    def test_adjust_resolution_720p(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_adjust_resolution_720p(self, ffmpeg_dirs):
         """adjust_resolution → 720p"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out = build_ffmpeg_command(
+        cmd, out = await build_ffmpeg_command(
             test_input, result_dir, self.TASK_ID,
             "adjust_resolution", {"target_resolution": "720p"},
         )
@@ -88,20 +93,22 @@ class TestBuildFFmpegCommand:
         assert "scale=-2:720" in cmd[vf_idx + 1]
         assert out.endswith(".mp4")
 
-    def test_adjust_resolution_1080p(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_adjust_resolution_1080p(self, ffmpeg_dirs):
         """adjust_resolution → 1080p"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out = build_ffmpeg_command(
+        cmd, out = await build_ffmpeg_command(
             test_input, result_dir, self.TASK_ID,
             "adjust_resolution", {"target_resolution": "1080p"},
         )
         vf_idx = cmd.index("-vf")
         assert "scale=-2:1080" in cmd[vf_idx + 1]
 
-    def test_extract_audio(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_extract_audio(self, ffmpeg_dirs):
         """extract_audio"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out = build_ffmpeg_command(
+        cmd, out = await build_ffmpeg_command(
             test_input, result_dir, self.TASK_ID,
             "extract_audio", {},
         )
@@ -113,41 +120,45 @@ class TestBuildFFmpegCommand:
 class TestPathValidation:
     """路径白名单校验测试"""
 
-    def test_input_path_outside_upload_dir(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_input_path_outside_upload_dir(self, ffmpeg_dirs):
         """输入路径不在 uploads 目录 → ValueError"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
         outside_path = os.path.join(os.path.dirname(upload_dir), "evil.txt")
         with pytest.raises(ValueError, match="非法输入路径"):
-            build_ffmpeg_command(
+            await build_ffmpeg_command(
                 outside_path, result_dir, "t1",
                 "convert_format", {"output_format": "mp3"},
             )
 
-    def test_output_dir_outside_result_dir(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_output_dir_outside_result_dir(self, ffmpeg_dirs):
         """输出目录不在 results 目录 → ValueError"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
         outside_dir = os.path.join(os.path.dirname(result_dir), "evil_output")
         with pytest.raises(ValueError, match="非法输出路径"):
-            build_ffmpeg_command(
+            await build_ffmpeg_command(
                 test_input, outside_dir, "t1",
                 "convert_format", {"output_format": "mp3"},
             )
 
-    def test_path_traversal_blocked(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_path_traversal_blocked(self, ffmpeg_dirs):
         """路径穿越 ../ 应被阻止"""
         upload_dir, result_dir, _ = ffmpeg_dirs
         traversal = os.path.join(upload_dir, "..", "..", "etc", "passwd")
         with pytest.raises(ValueError, match="非法输入路径"):
-            build_ffmpeg_command(
+            await build_ffmpeg_command(
                 traversal, result_dir, "t1",
                 "convert_format", {"output_format": "mp3"},
             )
 
-    def test_unsupported_operation(self, ffmpeg_dirs):
+    @pytest.mark.asyncio
+    async def test_unsupported_operation(self, ffmpeg_dirs):
         """不支持的操作类型 → ValueError"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
-        with pytest.raises(ValueError, match="不支持的操作类型"):
-            build_ffmpeg_command(
+        with pytest.raises(ValueError, match="不支持的操作"):
+            await build_ffmpeg_command(
                 test_input, result_dir, "t1",
                 "invalid_operation", {},
             )
@@ -163,3 +174,84 @@ class TestRunFFmpeg:
         success, error = await run_ffmpeg(cmd)
         assert success is False
         assert len(error) > 0
+
+
+class TestNewBuilders:
+    """v1.1.0 新增 6 种操作测试"""
+
+    TASK_ID = "new123def456"
+
+    @pytest.mark.asyncio
+    async def test_add_watermark(self, ffmpeg_dirs):
+        """add_watermark → cmd 含 drawtext、-vf、libx264"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out = await build_ffmpeg_command(
+            test_input, result_dir, self.TASK_ID,
+            "add_watermark", {"text": "test", "position": "bottom_right"},
+        )
+        assert "drawtext" in str(cmd)
+        assert "-vf" in cmd
+        assert "libx264" in cmd
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_change_speed(self, ffmpeg_dirs):
+        """change_speed speed=2.0 → cmd 含 setpts 或 atempo"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out = await build_ffmpeg_command(
+            test_input, result_dir, self.TASK_ID,
+            "change_speed", {"speed": 2.0},
+        )
+        cmd_str = " ".join(cmd)
+        assert ("setpts" in cmd_str) or ("atempo" in cmd_str)
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_rotate(self, ffmpeg_dirs):
+        """rotate action=rotate_90 → cmd 含 transpose"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out = await build_ffmpeg_command(
+            test_input, result_dir, self.TASK_ID,
+            "rotate", {"action": "rotate_90"},
+        )
+        assert "transpose" in str(cmd)
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_adjust_volume(self, ffmpeg_dirs):
+        """adjust_volume volume=0.5 → cmd 含 volume=、-c:v copy"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out = await build_ffmpeg_command(
+            test_input, result_dir, self.TASK_ID,
+            "adjust_volume", {"volume": 0.5},
+        )
+        cmd_str = " ".join(cmd)
+        assert "volume=" in cmd_str
+        assert "-c:v" in cmd and "copy" in cmd
+
+    @pytest.mark.asyncio
+    async def test_compress_quality(self, ffmpeg_dirs):
+        """compress quality=high → cmd 含 -crf、libx264"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out = await build_ffmpeg_command(
+            test_input, result_dir, self.TASK_ID,
+            "compress", {"quality": "high"},
+        )
+        assert "-crf" in cmd
+        assert "libx264" in cmd
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_crop(self, ffmpeg_dirs):
+        """crop aspect_ratio=16:9 → cmd 含 crop=、libx264"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        # crop 内部调用 ffprobe，需要 mock
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"width": 1920, "height": 1080, "duration": 10.0}
+            cmd, out = await build_ffmpeg_command(
+                test_input, result_dir, self.TASK_ID,
+                "crop", {"aspect_ratio": "16:9"},
+            )
+        assert "crop=" in str(cmd)
+        assert "libx264" in cmd
+        assert out.endswith(".mp4")
