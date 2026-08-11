@@ -94,7 +94,7 @@ async def process_media_task(ctx, task_id: str):
 
         # 6. 拼装 FFmpeg 命令
         try:
-            cmd, output_path = build_ffmpeg_command(
+            cmd, output_path = await build_ffmpeg_command(
                 task.input_path,
                 settings.RESULT_DIR,
                 task.task_id,

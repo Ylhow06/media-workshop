@@ -4,13 +4,14 @@ from datetime import datetime, UTC
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 
-from app.database import init_db
 from app.config import settings
+from app.database import init_db
 from app.routers import auth, upload, task, api_key, download, user, agreement
-from app.tasks import init_arq_pool, close_arq_pool
 from app.seed_data import AGREEMENT_SEEDS
+from app.tasks import init_arq_pool, close_arq_pool
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s | %(message)s")
 
@@ -27,13 +28,15 @@ async def lifespan(_app: FastAPI):
 
 
 enable_docs = settings.ENABLE_DOCS
+_openapi_url: str | None = "/openapi.json" if enable_docs else None
+_title = "言影智剪 API"
 
 app = FastAPI(
-    title="言影智剪 API",
+    title=_title,
     version="1.0.1",
-    docs_url="/docs" if enable_docs else None,
+    docs_url=None,  # 手动注册以替换 CDN（jsdelivr 国内被墙）
     redoc_url="/redoc" if enable_docs else None,
-    openapi_url="/openapi.json" if enable_docs else None,
+    openapi_url=_openapi_url,
     lifespan=lifespan,
 )
 
@@ -53,6 +56,17 @@ app.include_router(api_key.router)
 app.include_router(download.router)
 app.include_router(user.router)
 app.include_router(agreement.router)
+
+# ── 手动注册 /docs（替换默认 CDN 为国内可访问的 bootcdn） ──
+if enable_docs:
+    @app.get("/docs", include_in_schema=False)
+    async def custom_swagger_ui_html():
+        return get_swagger_ui_html(
+            openapi_url=_openapi_url,
+            title=f"{_title} - Swagger UI",
+            swagger_js_url="https://cdn.bootcdn.net/ajax/libs/swagger-ui/5.10.3/swagger-ui-bundle.js",
+            swagger_css_url="https://cdn.bootcdn.net/ajax/libs/swagger-ui/5.10.3/swagger-ui.css",
+        )
 
 
 @app.get("/api/health")
