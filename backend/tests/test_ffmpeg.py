@@ -68,7 +68,7 @@ class TestBuildFFmpegCommand:
 
     @pytest.mark.asyncio
     async def test_trim_with_start_and_duration(self, ffmpeg_dirs):
-        """trim start=10s duration=30s"""
+        """trim start=10s duration=30s → 截取中间段"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
         cmd, out = await build_ffmpeg_command(
             test_input, result_dir, self.TASK_ID,
@@ -78,7 +78,39 @@ class TestBuildFFmpegCommand:
         assert "00:00:10" in cmd
         assert "-t" in cmd
         assert "00:00:30" in cmd
-        assert "-c" in cmd and "copy" in cmd
+        # 使用重新编码而非 -c copy，以保证帧级精确切割
+        assert "libx264" in cmd
+        assert "aac" in cmd
+
+    @pytest.mark.asyncio
+    async def test_trim_duration_only(self, ffmpeg_dirs):
+        """trim duration=5s → 从开头截取前5秒"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out = await build_ffmpeg_command(
+            test_input, result_dir, self.TASK_ID,
+            "trim", {"duration": "5s"},
+        )
+        assert "-t" in cmd
+        assert "5s" in cmd
+        assert "-ss" not in cmd  # 无 start_time，不应有 -ss
+        assert "libx264" in cmd
+
+    @pytest.mark.asyncio
+    async def test_trim_end_time(self, ffmpeg_dirs):
+        """trim end_time=5s → 从末尾截取最后5秒，需 ffprobe 获取总时长"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"duration": 60.0}
+            cmd, out = await build_ffmpeg_command(
+                test_input, result_dir, self.TASK_ID,
+                "trim", {"end_time": "5s"},
+            )
+        assert "-ss" in cmd
+        # start_sec = 60 - 5 = 55
+        ss_idx = cmd.index("-ss")
+        assert cmd[ss_idx + 1] == "55.0"
+        assert "-t" not in cmd  # end_time 不应生成 -t
+        assert "libx264" in cmd
 
     @pytest.mark.asyncio
     async def test_adjust_resolution_720p(self, ffmpeg_dirs):

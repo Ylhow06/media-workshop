@@ -73,12 +73,13 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "trim",
-            "description": "裁剪视频片段。",
+            "description": "裁剪视频片段。截取开头用 duration，截取末尾用 end_time，截取中间段用 start_time+duration。",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "start_time": {"type": "string", "description": "开始时间，如 00:00:05 或 5s"},
-                    "duration":   {"type": "string", "description": "持续时长，如 00:00:30 或 30s"}
+                    "start_time": {"type": "string", "description": "开始时间，如 00:00:05 或 5s。用于跳过开头"},
+                    "duration":   {"type": "string", "description": "持续时长，如 00:00:30 或 30s。从开头或 start_time 处截取"},
+                    "end_time":    {"type": "string", "description": "从末尾截取的时长，如 5s 表示保留最后 5 秒。用户要求'后N秒'时使用此参数"}
                 },
                 "required": []
             }

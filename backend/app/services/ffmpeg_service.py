@@ -94,13 +94,45 @@ def _build_convert_format(input_path: str, output_path: str, params: dict) -> li
     return cmd
 
 
-def _build_trim(input_path: str, output_path: str, params: dict) -> list[str]:
+def _parse_time_to_seconds(time_str: str) -> float:
+    """将时间字符串（如 '5s'、'00:00:05'、'5.5'）解析为秒数。"""
+    time_str = time_str.strip()
+    if time_str.endswith("s"):
+        return float(time_str[:-1])
+    if ":" in time_str:
+        parts = time_str.split(":")
+        if len(parts) == 3:
+            h, m, s = parts
+            return int(h) * 3600 + int(m) * 60 + float(s)
+        elif len(parts) == 2:
+            m, s = parts
+            return int(m) * 60 + float(s)
+    return float(time_str)
+
+
+async def _build_trim(input_path: str, output_path: str, params: dict) -> list[str]:
+    """裁剪视频。
+
+    - duration 仅：从开头截取前 N 秒
+    - start_time+duration：截取中间段
+    - end_time：从末尾截取最后 N 秒（需 ffprobe 获取总时长）
+    """
     cmd = ["ffmpeg", "-y", "-i", input_path]
-    if params.get("start_time"):
-        cmd += ["-ss", params["start_time"]]
-    if params.get("duration"):
-        cmd += ["-t", params["duration"]]
-    cmd += ["-c", "copy", output_path]
+
+    if params.get("end_time"):
+        # 从末尾截取：ffprobe 获取总时长 → ss = total - end_time
+        info = await ffprobe(input_path)
+        total = info.get("duration", 0)
+        end_sec = _parse_time_to_seconds(params["end_time"])
+        start_sec = max(0.0, total - end_sec)
+        cmd += ["-ss", str(start_sec)]
+    else:
+        if params.get("start_time"):
+            cmd += ["-ss", params["start_time"]]
+        if params.get("duration"):
+            cmd += ["-t", params["duration"]]
+
+    cmd += ["-c:v", "libx264", "-c:a", "aac", output_path]
     return cmd
 
 
