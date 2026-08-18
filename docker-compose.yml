@@ -29,6 +29,8 @@ services:
       - DATABASE_URL=sqlite:///./db/media_workshop.db
       - UPLOAD_DIR=/data/uploads
       - RESULT_DIR=/data/results
+      # 信任 Docker 内网代理（nginx）转发的 X-Forwarded-For，访问日志记录真实客户端 IP
+      - FORWARDED_ALLOW_IPS=172.16.0.0/12
     volumes:
       - uploads_data:/data/uploads
       - results_data:/data/results

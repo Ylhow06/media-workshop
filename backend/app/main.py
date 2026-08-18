@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
+from uvicorn.logging import AccessFormatter, DefaultFormatter
 
 from app.config import settings
 from app.database import init_db
@@ -16,9 +17,51 @@ from app.tasks import init_arq_pool, close_arq_pool
 logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s | %(message)s")
 
 
+class _HealthCheckLogFilter(logging.Filter):
+    """过滤健康检查请求（/api/health）的访问日志"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return (
+            getattr(record, "path", None) != "/api/health"
+            and "/api/health" not in record.getMessage()
+        )
+
+
+class _AccessLogFormatter(AccessFormatter):
+    """uvicorn 访问日志格式化：在默认输出基础上增加时间戳；字段缺失时安全降级"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            fmt='%(levelprefix)s %(asctime)s %(client_addr)s - "%(request_line)s" %(status_code)s',
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+        self._fallback_formatter = DefaultFormatter(
+            fmt="%(levelprefix)s %(asctime)s %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+
+    def formatMessage(self, record: logging.LogRecord) -> str:
+        try:
+            return super().formatMessage(record)
+        except (ValueError, TypeError):
+            # 非标准访问日志（缺少 client_addr 等字段）：降级输出，避免崩溃
+            return self._fallback_formatter.formatMessage(record)
+
+
+def _configure_access_log() -> None:
+    """自定义 uvicorn 访问日志：记录时间与真实客户端 IP，并过滤健康检查请求"""
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, _HealthCheckLogFilter) for f in access_logger.filters):
+        access_logger.addFilter(_HealthCheckLogFilter())
+    formatter = _AccessLogFormatter()
+    for handler in access_logger.handlers:
+        handler.setFormatter(formatter)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     # 启动时：初始化数据库 + seed → arq 连接池
+    _configure_access_log()
     init_db()
     _seed_agreements()
     await init_arq_pool()
