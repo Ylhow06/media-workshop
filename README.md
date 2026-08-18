@@ -136,7 +136,7 @@ docker compose up -d
 | GET | `/api/agreements/user` | 获取用户协议 |
 | GET | `/api/agreements/privacy` | 获取隐私协议 |
 
-详见 [开发文档](docs/开发文档.md)
+详见 [开发文档_v1.0](docs/开发文档_v1.0.md)
 
 ## 开发说明
 

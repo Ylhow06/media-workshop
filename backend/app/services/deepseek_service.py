@@ -196,6 +196,15 @@ TOOLS = [
                 "required": ["aspect_ratio"]
             }
         }
+    },
+    # ── v1.1.1 新增 ──
+    {
+        "type": "function",
+        "function": {
+            "name": "reverse",
+            "description": "将视频或音频倒放。视频：画面与声音同时倒放；音频：仅倒放声音。",
+            "parameters": {"type": "object", "properties": {}, "required": []}
+        }
     }
 ]
 
@@ -245,7 +254,8 @@ async def get_operation_params(
                             "- adjust_volume：改变音量\n"
                             "- rotate：旋转或翻转\n"
                             "- change_speed：改变播放速度\n"
-                            "- add_watermark：叠加文字"
+                            "- add_watermark：叠加文字\n"
+                            "- reverse：倒放（视频画面和声音同时倒放，音频文件只倒放声音）"
                         ),
                     },
                     {

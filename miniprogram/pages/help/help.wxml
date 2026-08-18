@@ -73,6 +73,11 @@
         <text class="op-desc">居中裁剪到指定宽高比</text>
         <text class="op-example">"裁成16:9"、"裁成正方形"</text>
       </view>
+      <view class="op-item">
+        <text class="op-name">倒放</text>
+        <text class="op-desc">让视频或音频倒着播放，视频支持 1 分钟以内（需占用较多内存）</text>
+        <text class="op-example">"把视频倒过来播放"、"倒放这段音频"</text>
+      </view>
     </view>
   </view>
 

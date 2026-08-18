@@ -52,5 +52,9 @@ class Settings:
     # v1.1.0 新增：压缩 CRF 映射
     COMPRESS_QUALITY_CRF: dict[str, int] = {"low": 35, "medium": 28, "high": 23}
 
+    # v1.1.1 新增：倒放时长上限（秒）。reverse 需将整段媒体缓存到内存，
+    # 超长文件会占用大量内存，超限时任务直接失败并提示用户先裁剪。
+    REVERSE_MAX_DURATION_SECONDS: int = int(os.getenv("REVERSE_MAX_DURATION_SECONDS", "60"))
+
 
 settings = Settings()
