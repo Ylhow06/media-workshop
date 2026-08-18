@@ -287,3 +287,72 @@ class TestNewBuilders:
         assert "crop=" in str(cmd)
         assert "libx264" in cmd
         assert out.endswith(".mp4")
+
+
+class TestReverse:
+    """v1.1.1 新增：倒放（视频画面+声音 / 无音轨视频仅画面 / 纯音频仅声音 / 时长上限）"""
+
+    TASK_ID = "rev123def456"
+
+    @pytest.mark.asyncio
+    async def test_reverse_video_with_audio(self, ffmpeg_dirs):
+        """reverse 视频（有音轨）→ filter_complex 同时倒放画面和声音"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"duration": 30.0, "has_audio": True}
+            cmd, out = await build_ffmpeg_command(
+                test_input, result_dir, self.TASK_ID,
+                "reverse", {},
+            )
+        cmd_str = " ".join(cmd)
+        assert "reverse" in cmd_str
+        assert "areverse" in cmd_str
+        assert "-map" in cmd and "[v]" in cmd and "[a]" in cmd
+        assert "libx264" in cmd and "aac" in cmd
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_reverse_video_without_audio(self, ffmpeg_dirs):
+        """reverse 视频（无音轨）→ 仅倒画面，无 areverse/-map"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"duration": 30.0, "has_audio": False}
+            cmd, out = await build_ffmpeg_command(
+                test_input, result_dir, self.TASK_ID,
+                "reverse", {},
+            )
+        cmd_str = " ".join(cmd)
+        assert "reverse" in cmd_str
+        assert "areverse" not in cmd_str
+        assert "-map" not in cmd
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_reverse_audio_file(self, ffmpeg_dirs):
+        """reverse 纯音频 → -af areverse，输出保持原扩展名"""
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        audio_input = os.path.join(upload_dir, "test_audio.mp3")
+        with open(audio_input, "wb") as f:
+            f.write(b"\x00" * 100)
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"duration": 30.0, "has_audio": True}
+            cmd, out = await build_ffmpeg_command(
+                audio_input, result_dir, self.TASK_ID,
+                "reverse", {},
+            )
+        cmd_str = " ".join(cmd)
+        assert "-af" in cmd
+        assert "areverse" in cmd_str
+        assert out.endswith(".mp3")
+
+    @pytest.mark.asyncio
+    async def test_reverse_over_duration_limit(self, ffmpeg_dirs):
+        """reverse 超过时长上限 → ValueError 提示先裁剪"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"duration": 120.0, "has_audio": True}
+            with pytest.raises(ValueError, match="倒放暂不支持"):
+                await build_ffmpeg_command(
+                    test_input, result_dir, self.TASK_ID,
+                    "reverse", {},
+                )

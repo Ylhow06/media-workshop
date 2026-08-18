@@ -11,7 +11,8 @@ async def ffprobe(file_path: str) -> dict:
     """获取音视频元信息。
 
     Returns: {"width": 1920, "height": 1080, "duration": 120.5,
-              "bit_rate": 2000000, "codec_name": "h264", ...}
+              "bit_rate": 2000000, "codec_name": "h264",
+              "has_audio": true, ...}
     """
     process = await asyncio.create_subprocess_exec(
         "ffprobe", "-v", "quiet",
@@ -35,6 +36,10 @@ async def ffprobe(file_path: str) -> dict:
             result["width"] = stream.get("width", 0)
             result["height"] = stream.get("height", 0)
             break
+    # v1.1.1 新增：是否含音频流（reverse 等操作据此决定音轨处理）
+    result["has_audio"] = any(
+        s.get("codec_type") == "audio" for s in data.get("streams", [])
+    )
     return result
 
 
@@ -66,6 +71,7 @@ def _resolve_output_path(
         "adjust_volume":     _get_extension(input_path),
         "compress":          "mp4",
         "crop":              "mp4",
+        "reverse":           "mp4" if _is_video_file(input_path) else _get_extension(input_path),
     }
     ext = ext_map.get(operation)
     if ext is None or ext not in _VALID_EXTENSIONS:
@@ -285,6 +291,37 @@ async def _build_crop(input_path: str, output_path: str, params: dict) -> list[s
             "-c:v", "libx264", "-c:a", "aac", output_path]
 
 
+# ── v1.1.1 新增 ──
+
+async def _build_reverse(input_path: str, output_path: str, _params: dict) -> list[str]:
+    """倒放：视频画面与声音同时倒放；无音轨视频仅倒画面；纯音频仅倒声音。
+
+    reverse/areverse 需将整段媒体解码后缓存到内存，内存占用与时长正相关，
+    故先经 ffprobe 校验时长，超限（REVERSE_MAX_DURATION_SECONDS）直接拒绝。
+    """
+    info = await ffprobe(input_path)
+    duration = info.get("duration", 0)
+    limit = settings.REVERSE_MAX_DURATION_SECONDS
+    if duration > limit:
+        limit_min = limit / 60
+        raise ValueError(
+            f"倒放暂不支持超过 {limit_min:g} 分钟的文件，请先用裁剪功能截取更短的片段"
+        )
+
+    cmd = ["ffmpeg", "-y", "-i", input_path]
+    if _is_video_file(input_path):
+        if info.get("has_audio"):
+            cmd += ["-filter_complex", "[0:v]reverse[v];[0:a]areverse[a]",
+                    "-map", "[v]", "-map", "[a]",
+                    "-c:v", "libx264", "-c:a", "aac"]
+        else:
+            cmd += ["-vf", "reverse", "-c:v", "libx264"]
+    else:
+        cmd += ["-af", "areverse"]
+    cmd.append(output_path)
+    return cmd
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 策略字典 + 派发入口
 # ═══════════════════════════════════════════════════════════════════════════
@@ -300,6 +337,7 @@ _OPERATION_BUILDERS: dict[str, callable] = {
     "adjust_volume":      _build_adjust_volume,
     "compress":           _build_compress,
     "crop":               _build_crop,
+    "reverse":            _build_reverse,
 }
 
 
