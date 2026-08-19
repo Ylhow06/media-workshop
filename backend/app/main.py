@@ -27,6 +27,22 @@ class _HealthCheckLogFilter(logging.Filter):
         )
 
 
+class _NotFoundLogFilter(logging.Filter):
+    """过滤 404 响应日志（公网扫描器探测不存在路径产生的噪音）"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        # uvicorn 访问日志把状态码作为位置参数传入（第 5 个）；非标准记录时安全保留
+        status = getattr(record, "status_code", None)
+        if not isinstance(status, int):
+            args = record.args
+            status = (
+                args[4]
+                if isinstance(args, tuple) and len(args) >= 5 and isinstance(args[4], int)
+                else None
+            )
+        return status != 404
+
+
 class _AccessLogFormatter(AccessFormatter):
     """uvicorn 访问日志格式化：在默认输出基础上增加时间戳；字段缺失时安全降级"""
 
@@ -49,10 +65,12 @@ class _AccessLogFormatter(AccessFormatter):
 
 
 def _configure_access_log() -> None:
-    """自定义 uvicorn 访问日志：记录时间与真实客户端 IP，并过滤健康检查请求"""
+    """自定义 uvicorn 访问日志：记录时间与真实客户端 IP，并过滤健康检查与 404 噪音"""
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, _HealthCheckLogFilter) for f in access_logger.filters):
         access_logger.addFilter(_HealthCheckLogFilter())
+    if not any(isinstance(f, _NotFoundLogFilter) for f in access_logger.filters):
+        access_logger.addFilter(_NotFoundLogFilter())
     formatter = _AccessLogFormatter()
     for handler in access_logger.handlers:
         handler.setFormatter(formatter)
