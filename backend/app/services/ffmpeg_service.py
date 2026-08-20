@@ -4,7 +4,7 @@ import json
 from app.config import settings
 
 # 合法的输出扩展名
-_VALID_EXTENSIONS = {"mp3", "mp4", "avi", "mov", "wav", "aac", "flac", "mkv", "ogg"}
+_VALID_EXTENSIONS = {"mp3", "mp4", "avi", "mov", "wav", "aac", "flac", "mkv", "ogg", "m4a", "wma"}
 
 
 async def ffprobe(file_path: str) -> dict:
@@ -117,12 +117,15 @@ def _parse_time_to_seconds(time_str: str) -> float:
 
 
 async def _build_trim(input_path: str, output_path: str, params: dict) -> list[str]:
-    """裁剪视频。
+    """裁剪视频/音频片段。
 
     - duration 仅：从开头截取前 N 秒
     - start_time+duration：截取中间段
     - end_time：从末尾截取最后 N 秒（需 ffprobe 获取总时长）
+
+    音频文件（无视频流）不添加视频编码器参数，避免 MP3/m4a 等格式报错。
     """
+    is_video = _is_video_file(input_path)
     cmd = ["ffmpeg", "-y", "-i", input_path]
 
     if params.get("end_time"):
@@ -131,14 +134,19 @@ async def _build_trim(input_path: str, output_path: str, params: dict) -> list[s
         total = info.get("duration", 0)
         end_sec = _parse_time_to_seconds(params["end_time"])
         start_sec = max(0.0, total - end_sec)
-        cmd += ["-ss", str(start_sec)]
+        cmd += ["-ss", str(start_sec), "-t", str(end_sec)]
     else:
         if params.get("start_time"):
             cmd += ["-ss", params["start_time"]]
         if params.get("duration"):
             cmd += ["-t", params["duration"]]
 
-    cmd += ["-c:v", "libx264", "-c:a", "aac", output_path]
+    if is_video:
+        cmd += ["-c:v", "libx264", "-c:a", "aac"]
+    else:
+        # 纯音频：直接复制原音频流，避免 AAC 编码流写入 MP3 容器时报错
+        cmd += ["-c:a", "copy"]
+    cmd.append(output_path)
     return cmd
 
 
@@ -296,14 +304,15 @@ async def _build_crop(input_path: str, output_path: str, params: dict) -> list[s
 async def _build_reverse(input_path: str, output_path: str, _params: dict) -> list[str]:
     """倒放：视频画面与声音同时倒放；无音轨视频仅倒画面；纯音频仅倒声音。
 
-    reverse/areverse 需将整段媒体解码后缓存到内存，内存占用与时长正相关，
-    故先经 ffprobe 校验时长，超限（REVERSE_MAX_DURATION_SECONDS）直接拒绝。
+    reverse 滤镜需将整段视频解码缓存到内存，内存占用与时长正相关，
+    视频文件先经 ffprobe 校验时长，超限直接拒绝。
+    音频使用 areverse 滤镜，内存占用极小，不限制时长。
     """
+    is_audio = not _is_video_file(input_path)
     info = await ffprobe(input_path)
     duration = info.get("duration", 0)
-    limit = settings.REVERSE_MAX_DURATION_SECONDS
-    if duration > limit:
-        limit_min = limit / 60
+    if not is_audio and duration > settings.REVERSE_MAX_DURATION_SECONDS:
+        limit_min = settings.REVERSE_MAX_DURATION_SECONDS / 60
         raise ValueError(
             f"倒放暂不支持超过 {limit_min:g} 分钟的文件，请先用裁剪功能截取更短的片段"
         )

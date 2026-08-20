@@ -109,7 +109,10 @@ class TestBuildFFmpegCommand:
         # start_sec = 60 - 5 = 55
         ss_idx = cmd.index("-ss")
         assert cmd[ss_idx + 1] == "55.0"
-        assert "-t" not in cmd  # end_time 不应生成 -t
+        # -t 必须存在，限制输出时长为 5 秒
+        assert "-t" in cmd
+        t_idx = cmd.index("-t")
+        assert cmd[t_idx + 1] == "5.0"
         assert "libx264" in cmd
 
     @pytest.mark.asyncio
@@ -347,7 +350,7 @@ class TestReverse:
 
     @pytest.mark.asyncio
     async def test_reverse_over_duration_limit(self, ffmpeg_dirs):
-        """reverse 超过时长上限 → ValueError 提示先裁剪"""
+        """reverse 视频超过时长上限 → ValueError 提示先裁剪"""
         upload_dir, result_dir, test_input = ffmpeg_dirs
         with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
             mock_probe.return_value = {"duration": 120.0, "has_audio": True}
@@ -356,3 +359,56 @@ class TestReverse:
                     test_input, result_dir, self.TASK_ID,
                     "reverse", {},
                 )
+
+
+class TestTrimAudio:
+    """trim 对音频文件（MP3/m4a）的正确处理：不含视频编码器参数"""
+
+    TASK_ID = "aud123def456"
+
+    @pytest.mark.asyncio
+    async def test_trim_mp3(self, ffmpeg_dirs):
+        """trim MP3 音频 → 无 -c:v libx264，仅 -c:a aac"""
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        mp3_input = os.path.join(upload_dir, "test.mp3")
+        with open(mp3_input, "wb") as f:
+            f.write(b"\x00" * 100)
+        cmd, out = await build_ffmpeg_command(
+            mp3_input, result_dir, self.TASK_ID,
+            "trim", {"duration": "30s"},
+        )
+        assert out.endswith(".mp3")
+        cmd_str = " ".join(cmd)
+        # 纯音频裁剪不应包含视频编码器
+        assert "libx264" not in cmd_str
+        # 纯音频裁剪直接复制原音频流（避免 AAC 编码流写入 MP3 容器报错）
+        assert "-c:a" in cmd
+        assert "copy" in cmd
+
+    @pytest.mark.asyncio
+    async def test_trim_m4a(self, ffmpeg_dirs):
+        """trim m4a 音频 → 扩展名合法，输出 .m4a"""
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        m4a_input = os.path.join(upload_dir, "test.m4a")
+        with open(m4a_input, "wb") as f:
+            f.write(b"\x00" * 100)
+        cmd, out = await build_ffmpeg_command(
+            m4a_input, result_dir, self.TASK_ID,
+            "trim", {"duration": "30s"},
+        )
+        assert out.endswith(".m4a")
+        cmd_str = " ".join(cmd)
+        assert "libx264" not in cmd_str
+
+    @pytest.mark.asyncio
+    async def test_trim_video_still_has_video_codec(self, ffmpeg_dirs):
+        """trim 视频文件 → 仍含 -c:v libx264 -c:a aac"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out = await build_ffmpeg_command(
+            test_input, result_dir, self.TASK_ID,
+            "trim", {"duration": "30s"},
+        )
+        assert out.endswith(".mp4")
+        cmd_str = " ".join(cmd)
+        assert "libx264" in cmd_str
+        assert "aac" in cmd_str

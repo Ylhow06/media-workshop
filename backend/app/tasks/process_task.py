@@ -110,6 +110,7 @@ async def process_media_task(ctx, task_id: str):
             return
 
         task.ffmpeg_command = " ".join(cmd)
+        task.result_path = output_path
         db.commit()
 
         # 7. 执行 FFmpeg
@@ -118,7 +119,6 @@ async def process_media_task(ctx, task_id: str):
         # 8. 更新最终结果
         if success:
             task.status = "success"
-            task.result_path = output_path
             task.result_size = os.path.getsize(output_path)
         else:
             task.status = "failed"
