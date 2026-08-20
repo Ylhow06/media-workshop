@@ -203,6 +203,9 @@ async def delete_task(
     if task.user_id != user.id:
         raise HTTPException(status_code=403, detail="无权删除此任务")
 
+    if task.status not in ("success", "failed"):
+        raise HTTPException(status_code=400, detail="任务处理中，无法删除")
+
     db.delete(task)
     db.commit()
     return {"detail": "删除成功"}

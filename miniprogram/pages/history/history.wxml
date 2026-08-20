@@ -61,7 +61,7 @@
             <button wx:if="{{item.status === 'failed'}}" size="mini" bindtap="retryTask" data-id="{{item.task_id}}">重试</button>
           </view>
           <view class="right-actions">
-            <button size="mini" type="warn" bindtap="deleteTask" data-id="{{item.task_id}}">删除</button>
+            <button wx:if="{{item.status === 'success' || item.status === 'failed'}}" size="mini" type="warn" bindtap="deleteTask" data-id="{{item.task_id}}">删除</button>
           </view>
         </view>
       </view>
