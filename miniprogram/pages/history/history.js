@@ -1,6 +1,7 @@
 // pages/history/history.js
 const app = getApp();
 const { formatSize, formatTime } = require('../../utils/format');
+const { showDownloadActions, previewResult } = require('../../utils/download');
 
 Page({
   data: {
@@ -78,37 +79,27 @@ Page({
     } catch (e) { /* ignore */ }
   },
 
-  downloadFile(e) {
+  previewFile(e) {
     const taskId = e.currentTarget.dataset.id;
     wx.showLoading({ title: '下载中...' });
-    wx.downloadFile({
-      url: app.globalData.baseUrl + '/api/download/' + taskId,
-      header: { 'Authorization': 'Bearer ' + app.globalData.token },
-      success: (res) => {
+    previewResult(taskId, app.globalData.token, app.globalData.baseUrl)
+      .then(() => wx.hideLoading())
+      .catch((msg) => {
         wx.hideLoading();
-        if (res.statusCode === 200) {
-          wx.openDocument({
-            filePath: res.tempFilePath,
-            showMenu: true,
-            success: () => {},
-            fail: () => wx.showToast({ title: '打开文件失败', icon: 'none' }),
-          });
-        } else {
-          // 读取错误响应体，获取具体错误信息
-          const fs = wx.getFileSystemManager();
-          try {
-            const data = fs.readFileSync(res.tempFilePath, 'utf8');
-            const err = JSON.parse(data);
-            wx.showToast({ title: err.detail || '下载失败', icon: 'none' });
-          } catch (e) {
-            wx.showToast({ title: '下载失败', icon: 'none' });
-          }
-        }
-      },
-      fail: () => {
-        wx.hideLoading();
-        wx.showToast({ title: '下载失败，请检查网络', icon: 'none' });
-      }
+        wx.showToast({ title: msg || '预览失败', icon: 'none' });
+      });
+  },
+
+  downloadFile(e) {
+    const taskId = e.currentTarget.dataset.id;
+    const task = this.data.tasks.find(t => t.task_id === taskId);
+    if (!task) return;
+    showDownloadActions({
+      taskId,
+      token: app.globalData.token,
+      baseUrl: app.globalData.baseUrl,
+      resultExt: task.result_ext,
+      originalFilename: task.original_filename,
     });
   },
 

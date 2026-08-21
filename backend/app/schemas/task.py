@@ -28,6 +28,7 @@ class TaskDetailResponse(BaseModel):
     ffmpeg_command: str | None = None
     error_message: str | None = None
     result_size: int | None = None
+    result_ext: str | None = None
     result_expired: bool = False
     created_at: datetime | None = None
     completed_at: datetime | None = None
@@ -42,6 +43,7 @@ class TaskListItem(BaseModel):
     operation_type: str | None = None
     file_size: int | None = None
     result_size: int | None = None
+    result_ext: str | None = None
     result_expired: bool = False
     created_at: datetime | None = None
 

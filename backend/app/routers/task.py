@@ -35,6 +35,13 @@ def _sanitize_ffmpeg(cmd: str | None, input_path: str | None, result_path: str |
     return cmd
 
 
+def _get_result_ext(task: Task) -> str | None:
+    """从结果文件路径解析扩展名（不含点），供前端区分视频/音频以选择保存方式"""
+    if not task.result_path:
+        return None
+    return os.path.splitext(task.result_path)[1].lstrip(".").lower() or None
+
+
 router = APIRouter(prefix="/api/tasks", tags=["任务管理"])
 
 
@@ -134,6 +141,7 @@ async def list_tasks(
             operation_type=t.operation_type,
             file_size=t.file_size,
             result_size=t.result_size,
+            result_ext=_get_result_ext(t),
             result_expired=(t.status == "success" and t.result_path and not os.path.isfile(t.result_path)),
             created_at=t.created_at,
         )
@@ -183,6 +191,7 @@ async def get_task(
         ffmpeg_command=display_cmd,
         error_message=task.error_message,
         result_size=task.result_size,
+        result_ext=_get_result_ext(task),
         result_expired=(task.status == "success" and task.result_path and not os.path.isfile(task.result_path)),
         created_at=task.created_at,
         completed_at=task.completed_at,

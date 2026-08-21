@@ -1,6 +1,7 @@
 // pages/index/index.js
 const app = getApp();
 const constants = require('../../utils/constants');
+const { showDownloadActions, previewResult } = require('../../utils/download');
 
 Page({
   data: {
@@ -16,6 +17,7 @@ Page({
     status: '',        // pending/processing/success/failed/timeout
     statusText: '',
     resultInfo: '',
+    resultExt: '',
     errorMessage: '',
     tags: ['转成MP3', '裁剪前30秒', '添加文字水印', '慢放', '旋转90°', '加大音量', '压缩视频', '裁成16:9', '倒放'],
     pollTimer: null
@@ -159,7 +161,8 @@ Page({
           clearInterval(this.pollTimer);
           this.setData({
             processing: false,
-            resultInfo: `结果大小: ${this.formatSize(res.result_size)}`
+            resultInfo: `结果大小: ${this.formatSize(res.result_size)}`,
+            resultExt: res.result_ext || ''
           });
         }
         if (res.status === 'failed') {
@@ -180,34 +183,30 @@ Page({
     return map[res.status] || '处理中';
   },
 
-  downloadResult() {
+  previewFile() {
     if (!this.data.taskId) return;
     wx.showLoading({ title: '下载中...' });
-    wx.downloadFile({
-      url: app.globalData.baseUrl + '/api/download/' + this.data.taskId,
-      header: { 'Authorization': 'Bearer ' + app.globalData.token },
-      success: (res) => {
+    previewResult(this.data.taskId, app.globalData.token, app.globalData.baseUrl)
+      .then(() => wx.hideLoading())
+      .catch((msg) => {
         wx.hideLoading();
-        if (res.statusCode === 200) {
-          wx.openDocument({
-            filePath: res.tempFilePath,
-            showMenu: true,
-            success: () => {},
-            fail: () => wx.showToast({ title: '打开文件失败', icon: 'none' }),
-          });
-        } else {
-          wx.showToast({ title: '下载失败', icon: 'none' });
-        }
-      },
-      fail: () => {
-        wx.hideLoading();
-        wx.showToast({ title: '下载失败，请检查网络', icon: 'none' });
-      }
+        wx.showToast({ title: msg || '预览失败', icon: 'none' });
+      });
+  },
+
+  downloadResult() {
+    if (!this.data.taskId) return;
+    showDownloadActions({
+      taskId: this.data.taskId,
+      token: app.globalData.token,
+      baseUrl: app.globalData.baseUrl,
+      resultExt: this.data.resultExt,
+      originalFilename: this.data.fileName,
     });
   },
 
   retryTask() {
-    this.setData({ taskId: '', status: '', errorMessage: '' });
+    this.setData({ taskId: '', status: '', resultExt: '', errorMessage: '' });
     this.submitTask();
   },
 

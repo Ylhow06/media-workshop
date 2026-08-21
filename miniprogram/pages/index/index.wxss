@@ -175,6 +175,12 @@
   color: var(--text-secondary);
 }
 
+.result-actions {
+  display: flex;
+  gap: 16rpx;
+  align-self: flex-start;
+}
+
 .result-download-btn {
   align-self: flex-start;
 }
