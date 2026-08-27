@@ -13,7 +13,8 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models.api_key import APIKey
 from app.models.task import Task
-from app.services.deepseek_service import get_operation_params
+from app.services.deepseek_service import get_operation_params as deepseek_get_params
+from app.services.agnes_service import get_operation_params as agnes_get_params
 from app.services.encryption_service import decrypt
 from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg
 
@@ -52,29 +53,56 @@ async def process_media_task(ctx, task_id: str):
         if not task:
             return
 
-        # 2. 获取并解密 API Key
+        # 2. 获取用户 API Key 记录，确定服务提供方
         api_key_record = db.query(APIKey).filter_by(user_id=task.user_id).first()
-        if not api_key_record:
+        service_mode = api_key_record.service_mode if api_key_record else None
+        if service_mode is None:
+            service_mode = "deepseek"  # v1.1.3 兼容性兜底
+
+        ai_key = None
+        get_params = None
+
+        if service_mode == "deepseek":
+            if not api_key_record or not api_key_record.encrypted_key:
+                task.status = "failed"
+                task.error_message = "API Key 未配置"
+                task.completed_at = datetime.now(UTC)
+                db.commit()
+                _safe_remove(task.input_path)
+                return
+            ai_key = decrypt(api_key_record.encrypted_key)
+            get_params = deepseek_get_params
+
+        elif service_mode == "agnes":
+            if not settings.has_agnes_key:
+                task.status = "failed"
+                task.error_message = "Agnes 免费模型服务暂未开放"
+                task.completed_at = datetime.now(UTC)
+                db.commit()
+                _safe_remove(task.input_path)
+                return
+            ai_key = settings.AGNES_API_KEY
+            get_params = agnes_get_params
+
+        else:
             task.status = "failed"
-            task.error_message = "API Key 未配置"
+            task.error_message = f"未知的服务模式: {service_mode}"
             task.completed_at = datetime.now(UTC)
             db.commit()
             _safe_remove(task.input_path)
             return
 
-        api_key = decrypt(api_key_record.encrypted_key)
-
         # 3. 更新状态 → processing
         task.status = "processing"
         db.commit()
 
-        # 4. DeepSeek Function Calling（失败重试 1 次）
+        # 4. AI Function Calling（失败重试 1 次）
         operation = None
         params = None
         for attempt in range(2):
             try:
-                operation, params = await get_operation_params(
-                    api_key, task.task_description, task.original_filename
+                operation, params = await get_params(
+                    ai_key, task.task_description, task.original_filename
                 )
                 break
             except Exception as e:

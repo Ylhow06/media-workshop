@@ -56,5 +56,13 @@ class Settings:
     # 超长文件会占用大量内存，超限时任务直接失败并提示用户先裁剪。
     REVERSE_MAX_DURATION_SECONDS: int = int(os.getenv("REVERSE_MAX_DURATION_SECONDS", "60"))
 
+    # v1.1.3 新增：Agnes 2.5 Flash 免费模型配置
+    AGNES_API_KEY: str = os.getenv("AGNES_API_KEY", "")
+    AGNES_BASE_URL: str = os.getenv("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1")
+
+    @property
+    def has_agnes_key(self) -> bool:
+        return bool(self.AGNES_API_KEY.strip())
+
 
 settings = Settings()

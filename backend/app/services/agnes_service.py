@@ -1,0 +1,93 @@
+"""Agnes 2.5 Flash 免费模型服务封装。
+
+调用 Agnes OpenAI 兼容接口，工具定义和响应解析与 DeepSeek 共用同一套。
+"""
+
+import httpx
+from app.config import settings
+from app.services.prompts import SYSTEM_PROMPT, TOOLS, parse_tool_call
+
+
+async def verify_api_key(api_key: str) -> tuple[bool, str]:
+    """验证 Agnes API Key 是否有效。
+
+    Args:
+        api_key: Agnes API Key（明文）
+
+    Returns:
+        (valid, message) 元组
+    """
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        try:
+            response = await client.post(
+                f"{settings.AGNES_BASE_URL}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": "agnes-2.5-flash",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "max_tokens": 1,
+                },
+            )
+            if response.status_code == 200:
+                return True, "API Key 验证通过"
+            if response.status_code == 401:
+                return False, "API Key 无效，请检查后重试"
+            if response.status_code == 403:
+                return False, "API Key 无权限，请检查账户余额或权限"
+            if response.status_code == 429:
+                return False, "请求过于频繁，请稍后重试"
+            try:
+                detail = response.json()
+                err_msg = detail.get("error", {}).get("message", f"未知错误({response.status_code})")
+            except Exception:
+                err_msg = f"验证失败({response.status_code})"
+            return False, err_msg
+        except httpx.TimeoutException:
+            return False, "验证超时，请检查网络后重试"
+        except httpx.ConnectError:
+            return False, "无法连接 Agnes 服务，请检查网络"
+        except Exception as e:
+            return False, f"验证异常: {str(e)}"
+
+
+async def get_operation_params(
+    api_key: str, description: str, filename: str
+) -> tuple[str, dict]:
+    """调用 Agnes Function Calling，将自然语言描述映射为结构化操作参数。
+
+    Args:
+        api_key: Agnes API Key（明文，来自服务端配置）
+        description: 用户输入的任务描述
+        filename: 原始文件名（用于 AI 理解文件上下文）
+
+    Returns:
+        (tool_name, params) 元组，如 ("convert_format", {"output_format": "mp3"})
+
+    Raises:
+        httpx.TimeoutException: API 调用超时
+        ValueError: API 返回异常或操作类型不支持
+    """
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        response = await client.post(
+            f"{settings.AGNES_BASE_URL}/chat/completions",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "model": "agnes-2.5-flash",
+                "messages": [
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": f"文件名: {filename}\n用户要求: {description}"},
+                ],
+                "tools": TOOLS,
+                "tool_choice": "auto",
+            },
+        )
+        response.raise_for_status()
+        data = response.json()
+
+    return parse_tool_call(data)

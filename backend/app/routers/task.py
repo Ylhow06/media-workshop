@@ -52,12 +52,28 @@ async def create_task(
     db: Session = Depends(get_db),
 ):
     """提交处理任务 — 校验 API Key → 创建任务记录 → 入队 arq"""
-    # 1. 检查是否配置了 API Key
+    # 1. 检查是否配置了 API Key 及服务可用性（v1.1.3：支持双模型）
     api_key_record = db.query(APIKey).filter_by(user_id=user.id).first()
-    if not api_key_record:
+    service_mode = api_key_record.service_mode if api_key_record else None
+    if service_mode is None:
+        service_mode = "deepseek" if api_key_record else "agnes"
+
+    if service_mode == "deepseek":
+        if not api_key_record or not api_key_record.encrypted_key:
+            raise HTTPException(
+                status_code=400,
+                detail="请先在'我的'页面配置 API Key",
+            )
+    elif service_mode == "agnes":
+        if not settings.has_agnes_key:
+            raise HTTPException(
+                status_code=503,
+                detail="免费模型服务暂未开放，请联系管理员",
+            )
+    else:
         raise HTTPException(
-            status_code=400,
-            detail="请先在'我的'页面配置 API Key",
+            status_code=500,
+            detail="服务配置异常",
         )
 
     # 2. 校验上传文件是否存在

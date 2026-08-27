@@ -22,6 +22,8 @@ os.environ.setdefault("FFMPEG_TIMEOUT_SECONDS", "300")
 os.environ.setdefault("FFMPEG_CONCURRENCY", "1")
 os.environ.setdefault("TASK_POLL_MAX_SECONDS", "300")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379")
+os.environ.setdefault("AGNES_API_KEY", "")
+os.environ.setdefault("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1")
 
 # 使用内存数据库进行测试
 TEST_DATABASE_URL = "sqlite:///:memory:"
@@ -106,7 +108,7 @@ def test_user_with_api_key(db_session, test_user):
     """创建已配置 API Key 的测试用户"""
     from app.services.encryption_service import encrypt
     encrypted = encrypt("sk-test-key-for-integration-test")
-    apikey = APIKey(user_id=test_user.id, encrypted_key=encrypted)
+    apikey = APIKey(user_id=test_user.id, encrypted_key=encrypted, service_mode="deepseek")
     db_session.add(apikey)
     db_session.commit()
     return test_user
