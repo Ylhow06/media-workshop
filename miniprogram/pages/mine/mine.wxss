@@ -185,6 +185,44 @@
   line-height: 1.5;
 }
 
+/* ── v1.1.3：AI 服务状态与切换 ── */
+.service-status {
+  display: block;
+  padding: 16rpx;
+  margin-bottom: 20rpx;
+  background: var(--bg-color);
+  border-radius: var(--radius-sm);
+  border: 1rpx solid var(--border-color);
+  font-size: 24rpx;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.service-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 0;
+  border-top: 1rpx solid var(--border-light);
+  margin-bottom: 20rpx;
+}
+
+.service-switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.service-switch-label {
+  font-size: 28rpx;
+  color: var(--text-color);
+}
+
+.service-switch-hint {
+  font-size: 22rpx;
+  color: var(--text-muted);
+}
+
 /* ── 菜单列表 ── */
 .menu-list {
   margin: 20rpx;

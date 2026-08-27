@@ -1,6 +1,7 @@
 import httpx
+
 from app.config import settings
-from app.services.prompts import SYSTEM_PROMPT, TOOLS, parse_tool_call, UNSUPPORTED_MESSAGE
+from app.services.prompts import SYSTEM_PROMPT, TOOLS, parse_tool_call
 
 
 async def verify_api_key(api_key: str) -> tuple[bool, str]:

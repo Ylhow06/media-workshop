@@ -59,8 +59,8 @@ async def process_media_task(ctx, task_id: str):
         if service_mode is None:
             service_mode = "deepseek"  # v1.1.3 兼容性兜底
 
-        ai_key = None
-        get_params = None
+        _ai_key = None
+        _get_params = None
 
         if service_mode == "deepseek":
             if not api_key_record or not api_key_record.encrypted_key:

@@ -49,8 +49,8 @@
     <view class="result-box" wx:if="{{status === 'success'}}">
       <text class="result-info">{{resultInfo}}</text>
       <view class="result-actions">
+        <button class="result-download-btn" size="mini" type="primary" bindtap="downloadResult">保存/转发</button>
         <button size="mini" bindtap="previewFile">预览</button>
-        <button class="result-download-btn" size="mini" type="primary" bindtap="downloadResult">保存 / 转发</button>
       </view>
     </view>
 

@@ -8,6 +8,14 @@ Page({
         a: 'API Key 是 DeepSeek 的访问凭证。请前往 platform.deepseek.com 注册并创建 API Key，然后在"我的"页面填入即可。'
       },
       {
+        q: 'Agnes 免费模型和 DeepSeek 有什么区别？',
+        a: 'Agnes 2.5 Flash 是平台免费提供的 AI 模型，无需配置 API Key 即可使用（有使用额度限制，以平台配置为准）。DeepSeek 需你自备 API Key，使用你自己的账户配额、无平台限制。两者功能等价，均支持全部 11 种操作。'
+      },
+      {
+        q: '为什么我无法使用 AI 服务？',
+        a: '未配置 DeepSeek API Key 且平台免费模型未开启时，AI 服务不可用。请在"我的"页面配置 DeepSeek API Key，或联系管理员开通免费模型。'
+      },
+      {
         q: '支持哪些文件格式和操作？',
         a: '视频支持 MP4、AVI、MOV、MKV 等格式；音频支持 MP3、WAV、AAC、FLAC 等格式。支持 11 种操作：格式转换、裁剪、分辨率调整、提取音频、添加水印、调速、旋转/翻转、调音量、压缩、裁剪画面、倒放。'
       },

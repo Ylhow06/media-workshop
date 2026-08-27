@@ -9,8 +9,11 @@ Page({
     apiKey: '',
     maskedKey: '',
     keyStatus: 'unconfigured',
+    serviceMode: 'deepseek',   // v1.1.3: 当前 AI 服务 "deepseek" | "agnes"
+    agnesAvailable: false,     // v1.1.3: 服务端是否已配置 Agnes 免费模型
     isChangingKey: false,
     savingKey: false,
+    togglingService: false,
     showAbout: false,
     // 协议弹窗
     showAgreement: false,
@@ -120,6 +123,8 @@ Page({
       this.setData({
         maskedKey: res.masked_key || '',
         keyStatus: res.status,
+        serviceMode: res.service_mode || 'deepseek',   // v1.1.3
+        agnesAvailable: !!res.agnes_available,         // v1.1.3
         // 已配置时清空输入框和更换状态
         apiKey: res.status === 'configured' ? '' : this.data.apiKey,
         isChangingKey: false,
@@ -152,11 +157,13 @@ Page({
     this.setData({ savingKey: true });
     const wasChanging = this.data.isChangingKey;
     try {
-      // 后端 PUT 接口已内置验证，直接保存即可
+      // 后端 PUT 接口已内置验证，直接保存即可（v1.1.3：保存的是 DeepSeek Key，service 默认 deepseek）
       const res = await app.request('/api/apikey', 'PUT', { api_key: key });
       this.setData({
         keyStatus: res.status,
         maskedKey: res.masked_key || '',
+        serviceMode: res.service_mode || 'deepseek',   // v1.1.3
+        agnesAvailable: !!res.agnes_available,         // v1.1.3
         apiKey: '',
         isChangingKey: false,
       });
@@ -165,6 +172,32 @@ Page({
       wx.showToast({ title: e.detail || '保存失败', icon: 'none' });
     } finally {
       this.setData({ savingKey: false });
+    }
+  },
+
+  /** v1.1.3 新增：切换 AI 服务提供方（deepseek ↔ agnes） */
+  async onToggleService(e) {
+    const newMode = e.detail.value ? 'deepseek' : 'agnes';
+    if (this.data.togglingService) return;
+    this.setData({ togglingService: true });
+    wx.showLoading({ title: '切换中...' });
+    try {
+      const res = await app.request('/api/apikey/toggle', 'POST', { service_mode: newMode });
+      this.setData({
+        serviceMode: res.service_mode,
+        keyStatus: 'configured',
+      });
+      wx.showToast({
+        title: res.service_mode === 'deepseek' ? '切换至DeepSeek' : '切换至Agnes',
+        icon: 'success',
+      });
+    } catch (err) {
+      // 切换失败：回滚开关显示状态
+      this.setData({ serviceMode: this.data.serviceMode });
+      wx.showToast({ title: err.detail || '切换失败', icon: 'none' });
+    } finally {
+      this.setData({ togglingService: false });
+      wx.hideLoading();
     }
   },
 
@@ -264,6 +297,8 @@ Page({
             apiKey: '',
             maskedKey: '',
             keyStatus: 'unconfigured',
+            serviceMode: 'deepseek',
+            agnesAvailable: false,
             isChangingKey: false,
           });
         }

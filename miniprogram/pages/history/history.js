@@ -16,6 +16,11 @@ Page({
 
   onShow() { this.loadTasks(true); },
 
+  /** 页面隐藏时收回展开的记录，防止切回时展开数据不全（详情为异步加载，列表刷新后会丢失） */
+  onHide() {
+    this.setData({ expandedId: null });
+  },
+
   onPullDownRefresh() { this.loadTasks(true).then(() => wx.stopPullDownRefresh()); },
   onReachBottom() { if (this.data.hasMore && !this.data.loading) this.loadTasks(); },
 
@@ -27,7 +32,7 @@ Page({
   async loadTasks(reset = false) {
     if (this.data.loading) return;
     this.setData({ loading: true });
-    if (reset) { this.setData({ page: 1, tasks: [] }); }
+    if (reset) { this.setData({ page: 1, tasks: [], expandedId: null }); }
     try {
       const res = await app.request(
         `/api/tasks?filter=${this.data.filter}&page=${this.data.page}&page_size=${this.data.pageSize}`

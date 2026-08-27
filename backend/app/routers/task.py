@@ -1,6 +1,7 @@
 import json
 import os
 import uuid
+from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -141,11 +142,12 @@ async def list_tasks(
                             Task.original_filename.like("%.m4a%"))
 
     total = query.count()
-    tasks = (
+    tasks = cast(
+        list[Task],
         query.order_by(Task.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
-        .all()
+        .all(),
     )
 
     items = [
@@ -179,7 +181,7 @@ async def get_task(
     db: Session = Depends(get_db),
 ):
     """查询单个任务状态/详情"""
-    task = db.query(Task).filter_by(task_id=task_id).first()
+    task = cast(Task | None, db.query(Task).filter_by(task_id=task_id).first())
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
 
