@@ -4,14 +4,14 @@
 
 ## 项目简介
 
-言影智剪是一个基于 **DeepSeek AI + FFmpeg** 的微信小程序，用户上传音视频文件后用自然语言描述处理需求（如"转为 MP3"、"裁剪后 5 秒"、"加个水印"、"压缩到 10MB"），AI 自动理解意图、生成处理参数，后端拼装 FFmpeg 命令执行，完成后即可下载结果。
+言影智剪是一个基于 **AI（DeepSeek / Agnes 2.5 Flash）+ FFmpeg** 的微信小程序，用户上传音视频文件后用自然语言描述处理需求（如"转为 MP3"、"裁剪前 30 秒"、"加个水印"、"压缩到 10MB"、"倒放"），AI 自动理解意图、生成处理参数，后端拼装 FFmpeg 命令执行，完成后即可下载结果。
 
-**核心链路**：上传文件 → 描述任务 → DeepSeek Function Calling 生成结构化参数 → arq 异步队列执行 FFmpeg → 下载结果
+**核心链路**：上传文件 → 描述任务 → AI Function Calling 生成结构化参数（DeepSeek / Agnes 免费模型） → arq 异步队列执行 FFmpeg → 下载结果
 
 ## 功能特性
 
 - **自然语言驱动** — 说句话就能处理，无需学习任何命令
-- **格式转换** — MP4、AVI、MOV、MP3、WAV、AAC、FLAC、OGG 等互转
+- **格式转换** — MP4、AVI、MOV、MP3、WAV、AAC、FLAC、OGG、M4A、WMA 等互转
 - **视频裁剪** — 截取前 N 秒、后 N 秒或任意中间片段
 - **分辨率调整** — 480p / 720p / 1080p / 4K 自由切换
 - **提取音频** — 从视频中独立提取音轨
@@ -21,7 +21,9 @@
 - **音量调节** — 0~5.0 倍音量调整
 - **视频压缩** — 按质量或目标体积压缩
 - **画面裁剪** — 居中裁剪到指定宽高比（1:1、16:9、4:3 等）
-- **API Key 自行配置** — 用户自己的 DeepSeek API Key，数据安全感强
+- **倒放** — 视频画面与声音同时倒放，纯音频仅倒放声音（视频限 1 分钟内）
+- **双 AI 服务** — 可自备 DeepSeek API Key，未配置时自动使用平台免费的 Agnes 2.5 Flash 模型，支持手动切换
+- **结果操作** — 视频可保存到相册，文件可转发给好友或保存到本地
 - **文件自动清理** — 原始文件处理完即删，结果文件 30 分钟后自动清理
 
 ## 技术架构
@@ -37,7 +39,7 @@
        │
        ├── SQLite（数据库）
        ├── arq + Redis（异步任务队列）
-       ├── DeepSeek API（AI 处理，Function Calling）
+       ├── DeepSeek / Agnes API（AI 服务，OpenAI 兼容 Function Calling）
        └── FFmpeg（音视频处理引擎）
 ```
 
@@ -49,7 +51,7 @@
 | 后端框架 | FastAPI |
 | 异步队列 | arq + Redis |
 | 数据库 | SQLite（SQLAlchemy ORM） |
-| AI 服务 | DeepSeek API（Function Calling） |
+| AI 服务 | DeepSeek（用户自备 Key）+ Agnes 2.5 Flash（平台免费），OpenAI 兼容 Function Calling |
 | 音视频处理 | FFmpeg |
 | 认证 | JWT（HS256） |
 | 加密 | AES-256-CBC |
@@ -68,7 +70,7 @@ media-workshop/
 │   │   ├── models/       # 数据模型
 │   │   ├── schemas/      # 请求/响应 Schema
 │   │   ├── routers/      # API 路由
-│   │   ├── services/     # 业务逻辑
+│   │   ├── services/     # 业务逻辑（AI 服务 / FFmpeg / 加密等）
 │   │   ├── tasks/        # arq 异步任务
 │   │   └── middleware/   # 中间件
 │   ├── tests/            # 单元测试
@@ -98,7 +100,13 @@ WECHAT_APPID=wx你的AppID
 WECHAT_SECRET=你的AppSecret
 JWT_SECRET=生成一个随机字符串(至少32位)
 API_KEY_ENCRYPTION_SECRET=生成一个随机字符串(至少32位)
+
+# 可选：平台免费 AI 模型（Agnes 2.5 Flash），配置后所有用户无需自备 Key 即可使用
+AGNES_API_KEY=
+AGNES_BASE_URL=https://apihub.agnes-ai.com/v1
 ```
+
+> DeepSeek API Key 由用户在小程序内自行配置（加密存储），服务端无需配置；Agnes Key 由服务端统一配置，未配置时 Agnes 免费模型不可用。
 
 编辑 `miniprogram/project.config.json`，填写你的 AppID。
 
@@ -132,11 +140,14 @@ docker compose up -d
 | GET | `/api/tasks/{task_id}` | 查询任务状态 |
 | GET | `/api/tasks` | 历史任务列表 |
 | GET | `/api/download/{task_id}` | 下载结果文件 |
-| PUT | `/api/apikey` | 配置 API Key |
+| PUT | `/api/apikey` | 配置/更换 API Key（`service` 参数区分 DeepSeek / Agnes） |
+| POST | `/api/apikey/verify` | 验证 API Key 有效性 |
+| POST | `/api/apikey/toggle` | 切换 DeepSeek / Agnes 服务 |
+| DELETE | `/api/apikey` | 清除 API Key（清除后降级 Agnes 免费模型） |
 | GET | `/api/agreements/user` | 获取用户协议 |
 | GET | `/api/agreements/privacy` | 获取隐私协议 |
 
-详见 [开发文档_v1.0](docs/开发文档_v1.0.md)
+详见 [开发文档_v1.0](docs/开发文档_v1.0.md) 与 [开发文档_v1.1](docs/开发文档_v1.1.md)
 
 ## 开发说明
 
