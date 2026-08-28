@@ -57,7 +57,7 @@ async def process_media_task(ctx, task_id: str):
         api_key_record = db.query(APIKey).filter_by(user_id=task.user_id).first()
         service_mode = api_key_record.service_mode if api_key_record else None
         if service_mode is None:
-            service_mode = "deepseek"  # v1.1.3 兼容性兜底
+            service_mode = "agnes"  # v1.1.3 不存在时默认为免费模型
 
         _ai_key = None
         _get_params = None

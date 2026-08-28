@@ -101,6 +101,28 @@ async def save_api_key(
     )
 
 
+@router.delete("", response_model=APIKeyStatus)
+async def delete_api_key(
+    user: User = Depends(require_agreement),
+    db: Session = Depends(get_db),
+):
+    """删除用户已配置的 API Key，删除后自动降级使用 Agnes 免费模型"""
+    record = db.query(APIKey).filter_by(user_id=user.id).first()
+    if not record:
+        return APIKeyStatus(
+            status="unconfigured",
+            service_mode=None,
+            agnes_available=settings.has_agnes_key,
+        )
+    db.delete(record)
+    db.commit()
+    return APIKeyStatus(
+        status="unconfigured",
+        service_mode=None,
+        agnes_available=settings.has_agnes_key,
+    )
+
+
 @router.post("/toggle", response_model=APIKeyToggleResponse)
 async def toggle_service(
     req: APIKeyToggleRequest,

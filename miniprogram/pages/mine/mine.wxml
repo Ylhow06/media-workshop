@@ -64,12 +64,20 @@
       />
     </view>
 
-    <!-- 已配置且无更换意图时：显示遮蔽 Key + 更换按钮 -->
+    <!-- 已配置且无更换意图时：显示遮蔽 Key + 更换/清除按钮 -->
     <view wx:if="{{keyStatus === 'configured' && !isChangingKey}}">
       <view class="key-masked-row">
         <text class="key-masked-text">{{maskedKey}}</text>
       </view>
-      <button class="save-btn change-btn" bindtap="startChangeKey">更换 API Key</button>
+      <view class="key-actions-row">
+        <button class="save-btn change-btn" bindtap="startChangeKey">更换 API Key</button>
+        <button
+          class="save-btn clear-btn"
+          bindtap="onDeleteKey"
+          loading="{{clearingKey}}"
+          disabled="{{clearingKey}}"
+        >清除 API Key</button>
+      </view>
     </view>
 
     <!-- 未配置 或 点击更换时：显示输入框 + 保存按钮 -->

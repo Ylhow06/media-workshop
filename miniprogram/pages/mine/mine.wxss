@@ -168,6 +168,31 @@
   font-family: monospace;
 }
 
+/* 已配置操作按钮行 */
+.key-actions-row {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 20rpx;
+}
+
+.key-actions-row .save-btn {
+  flex: 1;
+}
+
+/* 清除按钮 — 警告色系 */
+.clear-btn {
+  background: #FFF4F4;
+  color: #E34D4D;
+  border: 1rpx solid #E34D4D;
+  font-size: 26rpx;
+  height: 72rpx;
+  line-height: 72rpx;
+}
+
+.clear-btn[disabled] {
+  opacity: 0.5;
+}
+
 /* 取消更换 */
 .cancel-change {
   display: block;

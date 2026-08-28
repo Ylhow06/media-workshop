@@ -14,6 +14,7 @@ Page({
     isChangingKey: false,
     savingKey: false,
     togglingService: false,
+    clearingKey: false,
     showAbout: false,
     // 协议弹窗
     showAgreement: false,
@@ -199,6 +200,31 @@ Page({
       this.setData({ togglingService: false });
       wx.hideLoading();
     }
+  },
+
+  /** v1.1.3 新增：清除用户配置的 DeepSeek API Key */
+  async onDeleteKey() {
+    const { maskedKey } = this.data;
+    wx.showModal({
+      title: '清除 API Key',
+      content: `确认清除已保存的 DeepSeek API Key（${maskedKey}）？清除后将自动使用 Agnes 免费模型。`,
+      confirmColor: '#E34D4D',
+      success: async (res) => {
+        if (!res.confirm) return;
+        this.setData({ clearingKey: true });
+        wx.showLoading({ title: '清除中...' });
+        try {
+          await app.request('/api/apikey', 'DELETE');
+          this.loadKeyStatus();
+          wx.hideLoading();
+          wx.showToast({ title: '已清除，将使用 Agnes 免费模型', icon: 'success' });
+        } catch (e) {
+          wx.hideLoading();
+          this.setData({ clearingKey: false });
+          wx.showToast({ title: e.detail || '清除失败', icon: 'none' });
+        }
+      },
+    });
   },
 
   goHelp() { wx.navigateTo({ url: '/pages/help/help' }); },
