@@ -1,49 +1,34 @@
-import os
+"""FFmpeg 命令拼装与执行服务。
+
+v1.2.0 架构变更：
+- ffprobe 扩展返回 video_codec / audio_codec / r_frame_rate / sample_rate
+- 输出扩展名规则从 operations.yaml 读取（不再硬编码 ext_map）
+- 参数数据（编码器映射/CRF/水印默认值/滤镜模板/操作元数据）从 operations.yaml 读取
+- build_ffmpeg_command 签名改为 (input_paths, ...) → (cmd, output_path, temp_files)
+- 启动时校验「YAML 操作集合 ⊆ builder 注册集合」，防止配置与代码脱节
+- run_ffmpeg 逻辑不变
+"""
+
 import asyncio
 import json
+import os
+import tempfile
+import uuid
+from fractions import Fraction
+from typing import Any
+
 from app.config import settings
-
-# 合法的输出扩展名
-_VALID_EXTENSIONS = {"mp3", "mp4", "avi", "mov", "wav", "aac", "flac", "mkv", "ogg", "m4a", "wma"}
+from app.services.operation_config import ops_config
 
 
-async def ffprobe(file_path: str) -> dict:
-    """获取音视频元信息。
-
-    Returns: {"width": 1920, "height": 1080, "duration": 120.5,
-              "bit_rate": 2000000, "codec_name": "h264",
-              "has_audio": true, ...}
-    """
-    process = await asyncio.create_subprocess_exec(
-        "ffprobe", "-v", "quiet",
-        "-print_format", "json",
-        "-show_format", "-show_streams",
-        file_path,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, _ = await process.communicate()
-    data = json.loads(stdout)
-
-    result = {}
-    fmt = data.get("format", {})
-    result["duration"] = float(fmt.get("duration", 0))
-    result["bit_rate"] = int(fmt.get("bit_rate", 0))
-
-    for stream in data.get("streams", []):
-        result["codec_name"] = stream.get("codec_name", "")
-        if stream.get("codec_type") == "video":
-            result["width"] = stream.get("width", 0)
-            result["height"] = stream.get("height", 0)
-            break
-    # v1.1.1 新增：是否含音频流（reverse 等操作据此决定音轨处理）
-    result["has_audio"] = any(
-        s.get("codec_type") == "audio" for s in data.get("streams", [])
-    )
-    return result
-
+# ═══════════════════════════════════════════════════════════════════════════
+# 文件类型判定
+# ═══════════════════════════════════════════════════════════════════════════
 
 _VIDEO_EXTENSIONS = {"mp4", "avi", "mov", "mkv", "flv", "webm"}
+_AUDIO_EXTENSIONS = {"mp3", "wav", "aac", "flac", "ogg", "m4a", "wma"}
+_IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+_VALID_EXTENSIONS = _VIDEO_EXTENSIONS | _AUDIO_EXTENSIONS | _IMAGE_EXTENSIONS
 
 
 def _is_video_file(filepath: str) -> bool:
@@ -57,44 +42,162 @@ def _get_extension(filepath: str) -> str:
     return ext.lstrip(".").lower() if ext else "mp4"
 
 
+def _detect_kind(filepath: str) -> str:
+    """按扩展名判定文件类型。"""
+    ext = _get_extension(filepath)
+    if ext in _IMAGE_EXTENSIONS:
+        return "image"
+    if ext in _AUDIO_EXTENSIONS:
+        return "audio"
+    return "video" if ext in _VIDEO_EXTENSIONS else "unknown"
+
+
+def _even(n: int) -> int:
+    """对齐到偶数（ffmpeg 要求宽高为偶数）。"""
+    return n - (n % 2)
+
+
+def _parse_fps(fps_str: str) -> str:
+    """将 ffprobe 帧率字符串（如 '30/1'）规范化为数字字符串（'30'）。"""
+    try:
+        return str(int(Fraction(fps_str)))
+    except (ValueError, ZeroDivisionError):
+        return "30"
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# ffprobe 扩展（v1.2.0：增加 codec 细分 + fps + sample_rate）
+# ═══════════════════════════════════════════════════════════════════════════
+
+async def ffprobe(file_path: str) -> dict:
+    """获取音视频元信息。
+
+    Returns 包含:
+        duration, bit_rate, width, height, has_audio,
+        video_codec, audio_codec, r_frame_rate, sample_rate
+    """
+    process = await asyncio.create_subprocess_exec(
+        "ffprobe", "-v", "quiet",
+        "-print_format", "json",
+        "-show_format", "-show_streams",
+        file_path,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, _ = await process.communicate()
+    data = json.loads(stdout)
+
+    result: dict[str, Any] = {}
+    fmt = data.get("format", {})
+    result["duration"] = float(fmt.get("duration", 0))
+    result["bit_rate"] = int(fmt.get("bit_rate", 0))
+
+    video_codec = audio_codec = None
+    r_frame_rate = ""
+    sample_rate = ""
+
+    for stream in data.get("streams", []):
+        codec_name = stream.get("codec_name", "")
+        stream_type = stream.get("codec_type", "")
+        if stream_type == "video" and video_codec is None:
+            video_codec = codec_name
+            result["width"] = stream.get("width", 0)
+            result["height"] = stream.get("height", 0)
+            result["r_frame_rate"] = stream.get("r_frame_rate", "")
+        elif stream_type == "audio" and audio_codec is None:
+            audio_codec = codec_name
+            sample_rate = stream.get("sample_rate", "")
+
+    result["video_codec"] = video_codec
+    result["audio_codec"] = audio_codec
+    result["codec_name"] = video_codec or audio_codec   # 兼容旧字段
+    result["has_audio"] = audio_codec is not None
+    result["sample_rate"] = sample_rate
+    return result
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 输入校验（数量 + 类型，来自 YAML 元数据）
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _validate_inputs(input_paths: list[str], operation: str) -> None:
+    spec = ops_config.operations[operation]
+    if len(input_paths) < spec.inputs.min:
+        raise ValueError(
+            f"{operation} 至少需要 {spec.inputs.min} 个输入文件，当前 {len(input_paths)} 个"
+        )
+    if spec.inputs.max is not None and len(input_paths) > spec.inputs.max:
+        raise ValueError(
+            f"{operation} 最多支持 {spec.inputs.max} 个输入文件，当前 {len(input_paths)} 个"
+        )
+    for p in input_paths:
+        kind = _detect_kind(p)
+        if kind not in spec.inputs.kinds:
+            raise ValueError(
+                f"{operation} 不支持该输入类型（期望 {spec.inputs.kinds}）: {os.path.basename(p)}"
+            )
+
+
+def _resolve_file_indices(file_indices, total: int) -> list[int]:
+    """校验并规范化 file_indices（去重保持顺序），越界报错。"""
+    if not file_indices or not isinstance(file_indices, (list, tuple)):
+        raise ValueError("file_indices 必须是非空数组")
+    seen: list[int] = []
+    for i in file_indices:
+        if not isinstance(i, int) or not (0 <= i < total):
+            raise ValueError(f"非法文件索引: {i}（共 {total} 个文件）")
+        if i not in seen:
+            seen.append(i)
+    if len(seen) < 2:
+        raise ValueError("file_indices 至少需要引用 2 个不同文件")
+    return seen
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+# 输出扩展名规则（从 YAML 读取，替代硬编码 ext_map）
+# ═══════════════════════════════════════════════════════════════════════════
+
 def _resolve_output_path(
-    input_path: str, output_dir: str, task_id: str, operation: str, params: dict
+    input_paths: list[str], output_dir: str, task_id: str,
+    operation: str, params: dict,
 ) -> str:
-    ext_map: dict[str, str] = {
-        "convert_format":    params.get("output_format", "mp4"),
-        "trim":              _get_extension(input_path),
-        "adjust_resolution": "mp4",
-        "extract_audio":     "mp3",
-        "add_watermark":     "mp4",
-        "change_speed":      "mp4" if _is_video_file(input_path) else _get_extension(input_path),
-        "rotate":            "mp4",
-        "adjust_volume":     _get_extension(input_path),
-        "compress":          "mp4",
-        "crop":              "mp4",
-        "reverse":           "mp4" if _is_video_file(input_path) else _get_extension(input_path),
-    }
-    ext = ext_map.get(operation)
-    if ext is None or ext not in _VALID_EXTENSIONS:
+    rule = ops_config.operations[operation].output_ext
+    if rule.rule == "fixed":
+        ext = rule.value
+    elif rule.rule == "input":
+        ext = _get_extension(input_paths[0])
+    elif rule.rule == "param":
+        ext = params.get(rule.param) or rule.default
+    elif rule.rule == "video_or_input":
+        ext = "mp4" if _detect_kind(input_paths[0]) == "video" else _get_extension(input_paths[0])
+    else:
+        raise ValueError(f"未知输出扩展名规则: {rule.rule}")
+    if ext not in _VALID_EXTENSIONS:
         raise ValueError(f"不支持的操作/格式: {operation}/{ext}")
     return os.path.join(output_dir, f"{task_id}.{ext}")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 # Builder 函数：每种操作一个独立的 FFmpeg 命令拼装函数
+# 签名统一为 (input_paths: list[str], output_path: str, params: dict)
+# 单文件操作取 input_paths[0]；多文件操作按需索引
 # ═══════════════════════════════════════════════════════════════════════════
 
-# ── v1.0.0 保留（从 if-elif 中提取为独立函数） ──
+# ── v1.0.0 保留 ──
 
-def _build_convert_format(input_path: str, output_path: str, params: dict) -> list[str]:
-    fmt = params.get("output_format", "mp4")
-    cmd = ["ffmpeg", "-y", "-i", input_path]
-    if fmt == "mp3":
-        cmd += ["-vn", "-acodec", "libmp3lame"]
-    elif fmt == "mp4":
-        cmd += ["-c:v", "libx264", "-c:a", "aac"]
-    elif fmt == "ogg":
-        cmd += ["-vn", "-acodec", "libvorbis"]
-    else:
+def _build_convert_format(input_paths: list[str], output_path: str, params: dict) -> list[str]:
+    fmt = params.get("output_format", "mp3")
+    entry = ops_config.globals.format_codecs.get(fmt, {})
+    has_video = entry.get("video") is not None
+    has_audio = entry.get("audio") is not None
+    cmd = ["ffmpeg", "-y", "-i", input_paths[0]]
+    if not has_video:
+        cmd += ["-vn"]
+    if has_video:
+        cmd += ["-c:v", entry["video"]]
+    if has_audio:
+        cmd += ["-c:a", entry["audio"]]
+    if not has_video and not has_audio:
         cmd += ["-c", "copy"]
     cmd.append(output_path)
     return cmd
@@ -116,21 +219,20 @@ def _parse_time_to_seconds(time_str: str) -> float:
     return float(time_str)
 
 
-async def _build_trim(input_path: str, output_path: str, params: dict) -> list[str]:
+async def _build_trim(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     """裁剪视频/音频片段。
 
     - duration 仅：从开头截取前 N 秒
     - start_time+duration：截取中间段
     - end_time：从末尾截取最后 N 秒（需 ffprobe 获取总时长）
 
-    音频文件（无视频流）不添加视频编码器参数，避免 MP3/m4a 等格式报错。
+    纯音频文件不添加视频编码器参数（-c:a copy）。
     """
-    is_video = _is_video_file(input_path)
-    cmd = ["ffmpeg", "-y", "-i", input_path]
+    is_video = _is_video_file(input_paths[0])
+    cmd = ["ffmpeg", "-y", "-i", input_paths[0]]
 
     if params.get("end_time"):
-        # 从末尾截取：ffprobe 获取总时长 → ss = total - end_time
-        info = await ffprobe(input_path)
+        info = await ffprobe(input_paths[0])
         total = info.get("duration", 0)
         end_sec = _parse_time_to_seconds(params["end_time"])
         start_sec = max(0.0, total - end_sec)
@@ -144,20 +246,21 @@ async def _build_trim(input_path: str, output_path: str, params: dict) -> list[s
     if is_video:
         cmd += ["-c:v", "libx264", "-c:a", "aac"]
     else:
-        # 纯音频：直接复制原音频流，避免 AAC 编码流写入 MP3 容器时报错
         cmd += ["-c:a", "copy"]
     cmd.append(output_path)
     return cmd
 
 
-def _build_adjust_resolution(input_path: str, output_path: str, params: dict) -> list[str]:
+def _build_adjust_resolution(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     height = params.get("target_resolution", "720p").replace("p", "")
-    return ["ffmpeg", "-y", "-i", input_path, "-vf", f"scale=-2:{height}",
+    return ["ffmpeg", "-y", "-i", input_paths[0],
+            "-vf", f"scale=-2:{height}",
             "-c:v", "libx264", "-c:a", "aac", output_path]
 
 
-def _build_extract_audio(input_path: str, output_path: str, _params: dict) -> list[str]:
-    return ["ffmpeg", "-y", "-i", input_path, "-vn", "-acodec", "libmp3lame", output_path]
+def _build_extract_audio(input_paths: list[str], output_path: str, _params: dict) -> list[str]:
+    return ["ffmpeg", "-y", "-i", input_paths[0],
+            "-vn", "-acodec", "libmp3lame", output_path]
 
 
 # ── v1.1.0 新增 ──
@@ -173,14 +276,12 @@ def _render_watermark_image(
     except OSError:
         font = ImageFont.load_default()
 
-    # 测量文字尺寸
     temp_img = Image.new("RGBA", (1, 1), (0, 0, 0, 0))
     temp_draw = ImageDraw.Draw(temp_img)
     bbox = temp_draw.textbbox((0, 0), text, font=font)
     text_w = int(bbox[2] - bbox[0])
     text_h = int(bbox[3] - bbox[1])
 
-    # 创建透明 PNG（白色 50% 透明度）
     padding = 4
     img = Image.new("RGBA", (text_w + padding * 2, text_h + padding * 2), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -189,15 +290,11 @@ def _render_watermark_image(
     return int(text_w + padding * 2), int(text_h + padding * 2)
 
 
-def _build_add_watermark(input_path: str, output_path: str, params: dict) -> list[str]:
-    """使用 PIL 渲染水印图片 + ffmpeg overlay 叠加（避免 Windows drawtext 崩溃）。
-
-    overlay 滤镜使用 main_w/main_h/overlay_w/overlay_h 内部变量，
-    无需 ffprobe 获取视频尺寸。
-    """
+def _build_add_watermark(input_paths: list[str], output_path: str, params: dict) -> list[str]:
+    """文字水印：PIL 渲染 PNG + ffmpeg overlay 叠加。"""
     text = params["text"]
     position = params.get("position", "bottom_right")
-    font_size = params.get("font_size", 24)
+    font_size = params.get("font_size", ops_config.globals.watermark.default_font_size)
 
     has_cjk = any('\u4e00' <= c <= '\u9fff' for c in text)
     font_path = settings.WATERMARK_FONT_PATH_CJK if has_cjk else settings.WATERMARK_FONT_PATH
@@ -205,36 +302,35 @@ def _build_add_watermark(input_path: str, output_path: str, params: dict) -> lis
     wm_path = output_path.replace(".mp4", "_wm.png")
     _render_watermark_image(text, font_path, font_size, wm_path)
 
-    margin = 20
-    pos_map = {
-        "top_left":     f"overlay={margin}:{margin}",
-        "top_right":    f"overlay=main_w-overlay_w-{margin}:{margin}",
-        "bottom_left":  f"overlay={margin}:main_h-overlay_h-{margin}",
-        "bottom_right": f"overlay=main_w-overlay_w-{margin}:main_h-overlay_h-{margin}",
-        "center":       "overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2",
-    }
+    margin = ops_config.globals.watermark.margin
+    pos_expr = ops_config.globals.filters.overlay_positions.get(position)
+    if pos_expr is None:
+        pos_expr = ops_config.globals.filters.overlay_positions["bottom_right"]
+    overlay = pos_expr.format(margin=margin)
 
-    overlay_expr = pos_map.get(position, pos_map["bottom_right"])
-    return ["ffmpeg", "-y", "-i", input_path, "-i", wm_path,
-            "-filter_complex", overlay_expr,
+    return ["ffmpeg", "-y", "-i", input_paths[0], "-i", wm_path,
+            "-filter_complex", overlay,
             "-c:v", "libx264", "-c:a", "aac", output_path]
 
 
-def _build_change_speed(input_path: str, output_path: str, params: dict) -> list[str]:
+def _build_change_speed(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     speed = float(params["speed"])
     video_pts = 1.0 / speed
-    cmd = ["ffmpeg", "-y", "-i", input_path]
-    if _is_video_file(input_path):
-        cmd += ["-filter_complex",
-                f"[0:v]setpts={video_pts}*PTS[v];[0:a]atempo={speed}[a]",
-                "-map", "[v]", "-map", "[a]"]
+    inp = input_paths[0]
+    if _is_video_file(inp):
+        return [
+            "ffmpeg", "-y", "-i", inp,
+            "-filter_complex",
+            f"[0:v]setpts={video_pts}*PTS[v];[0:a]atempo={speed}[a]",
+            "-map", "[v]", "-map", "[a]",
+            output_path
+        ]
     else:
-        cmd += ["-filter:a", f"atempo={speed}"]
-    cmd.append(output_path)
-    return cmd
+        return ["ffmpeg", "-y", "-i", inp,
+                "-filter:a", f"atempo={speed}", output_path]
 
 
-def _build_rotate(input_path: str, output_path: str, params: dict) -> list[str]:
+def _build_rotate(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     action_map = {
         "rotate_90":  "transpose=1",
         "rotate_180": "transpose=2,transpose=2",
@@ -243,44 +339,45 @@ def _build_rotate(input_path: str, output_path: str, params: dict) -> list[str]:
         "flip_v":     "vflip",
     }
     vf = action_map.get(params["action"], "hflip")
-    return ["ffmpeg", "-y", "-i", input_path, "-vf", vf,
+    return ["ffmpeg", "-y", "-i", input_paths[0], "-vf", vf,
             "-c:v", "libx264", "-c:a", "aac", output_path]
 
 
-def _build_adjust_volume(input_path: str, output_path: str, params: dict) -> list[str]:
+def _build_adjust_volume(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     volume = float(params["volume"])
-    return ["ffmpeg", "-y", "-i", input_path, "-af", f"volume={volume}",
-            "-c:v", "copy", output_path]
+    return ["ffmpeg", "-y", "-i", input_paths[0],
+            "-af", f"volume={volume}", "-c:v", "copy", output_path]
 
 
-async def _build_compress(input_path: str, output_path: str, params: dict) -> list[str]:
+async def _build_compress(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     """异步 builder：需要 ffprobe 获取时长计算码率。"""
     quality = params.get("quality")
     target_mb = params.get("target_size_mb")
-    cmd = ["ffmpeg", "-y", "-i", input_path]
+    cmd = ["ffmpeg", "-y", "-i", input_paths[0]]
 
     if target_mb:
-        info = await ffprobe(input_path)
+        info = await ffprobe(input_paths[0])
         duration = info.get("duration", 60)
         if duration > 0:
             target_bitrate = int((target_mb * 8 * 1024 * 1024) / duration * 0.9)
             cmd += ["-b:v", str(target_bitrate)]
         else:
-            cmd += ["-crf", "28"]
+            cmd += ["-crf", str(ops_config.globals.crf_map.get("medium", 28))]
     else:
-        crf = settings.COMPRESS_QUALITY_CRF.get(quality or "medium", 28)
+        crf = ops_config.globals.crf_map.get(quality or "medium", 28)
         cmd += ["-crf", str(crf)]
 
-    cmd += ["-c:v", "libx264", "-c:a", "aac", "-preset", "medium", output_path]
+    preset = ops_config.globals.encode_preset
+    cmd += ["-c:v", "libx264", "-c:a", "aac", "-preset", preset, output_path]
     return cmd
 
 
-async def _build_crop(input_path: str, output_path: str, params: dict) -> list[str]:
+async def _build_crop(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     """异步 builder：需要 ffprobe 获取原视频尺寸。"""
     w_ratio, h_ratio = params["aspect_ratio"].split(":")
     target_ratio = float(w_ratio) / float(h_ratio)
 
-    info = await ffprobe(input_path)
+    info = await ffprobe(input_paths[0])
     orig_w = info.get("width", 1920)
     orig_h = info.get("height", 1080)
     orig_ratio = orig_w / orig_h if orig_h > 0 else 16 / 9
@@ -295,21 +392,21 @@ async def _build_crop(input_path: str, output_path: str, params: dict) -> list[s
     new_w -= new_w % 2
     new_h -= new_h % 2
 
-    return ["ffmpeg", "-y", "-i", input_path, "-vf", f"crop={new_w}:{new_h}:{x}:{y}",
+    return ["ffmpeg", "-y", "-i", input_paths[0],
+            "-vf", f"crop={new_w}:{new_h}:{x}:{y}",
             "-c:v", "libx264", "-c:a", "aac", output_path]
 
 
 # ── v1.1.1 新增 ──
 
-async def _build_reverse(input_path: str, output_path: str, _params: dict) -> list[str]:
+async def _build_reverse(input_paths: list[str], output_path: str, _params: dict) -> list[str]:
     """倒放：视频画面与声音同时倒放；无音轨视频仅倒画面；纯音频仅倒声音。
 
-    reverse 滤镜需将整段视频解码缓存到内存，内存占用与时长正相关，
-    视频文件先经 ffprobe 校验时长，超限直接拒绝。
+    reverse 滤镜需将整段视频解码缓存到内存，内存占用与时长正相关。
     音频使用 areverse 滤镜，内存占用极小，不限制时长。
     """
-    is_audio = not _is_video_file(input_path)
-    info = await ffprobe(input_path)
+    is_audio = _detect_kind(input_paths[0]) == "audio"
+    info = await ffprobe(input_paths[0])
     duration = info.get("duration", 0)
     if not is_audio and duration > settings.REVERSE_MAX_DURATION_SECONDS:
         limit_min = settings.REVERSE_MAX_DURATION_SECONDS / 60
@@ -317,8 +414,9 @@ async def _build_reverse(input_path: str, output_path: str, _params: dict) -> li
             f"倒放暂不支持超过 {limit_min:g} 分钟的文件，请先用裁剪功能截取更短的片段"
         )
 
-    cmd = ["ffmpeg", "-y", "-i", input_path]
-    if _is_video_file(input_path):
+    inp = input_paths[0]
+    cmd = ["ffmpeg", "-y", "-i", inp]
+    if not is_audio:
         if info.get("has_audio"):
             cmd += ["-filter_complex", "[0:v]reverse[v];[0:a]areverse[a]",
                     "-map", "[v]", "-map", "[a]",
@@ -331,72 +429,271 @@ async def _build_reverse(input_path: str, output_path: str, _params: dict) -> li
     return cmd
 
 
+# ── v1.2.0 新增：多文件操作 ──
+
+async def _build_merge_videos(input_paths: list[str], output_path: str, params: dict) -> list[str]:
+    """合并视频：filter_complex concat，统一 scale/fps/采样率到第一个文件，重编码 mp4。
+
+    所有输入统一缩放到第一个文件的分辨率（letterbox 不变形），
+    帧率统一为第一个文件的帧率，音频统一 48000Hz。
+    """
+    indices = _resolve_file_indices(params["file_indices"], len(input_paths))
+    chosen = [input_paths[i] for i in indices]
+    n = len(chosen)
+
+    ref = await ffprobe(chosen[0])
+    w = _even(ref.get("width", 1920))
+    h = _even(ref.get("height", 1080))
+    fps = _parse_fps(ref.get("r_frame_rate", "30/1"))
+
+    cmd = ["ffmpeg", "-y"]
+    for p in chosen:
+        cmd += ["-i", p]
+
+    scale_filter = ops_config.globals.filters.scale_fit.format(w=w, h=h)
+    parts = []
+    for i in range(n):
+        parts.append(f"[{i}:v]{scale_filter},fps={fps}[v{i}]")
+        parts.append(f"[{i}:a]aresample=48000[a{i}]")
+    concat = ops_config.globals.filters.concat_video.format(n=n)
+    labels = "".join(f"[v{i}][a{i}]" for i in range(n))
+    parts.append(f"{labels}{concat}[v][a]")
+
+    preset = ops_config.globals.encode_preset
+    cmd += ["-filter_complex", ";".join(parts),
+            "-map", "[v]", "-map", "[a]",
+            "-c:v", "libx264", "-c:a", "aac",
+            "-preset", preset, output_path]
+    return cmd
+
+
+async def _build_merge_audios(
+    input_paths: list[str], output_path: str, params: dict,
+) -> tuple[list[str], list[str]]:
+    """音频拼接：同编码且输出格式=输入格式 → concat demuxer copy；否则 filter_complex 重编码。
+
+    Returns:
+        (cmd, temp_files) —— temp_files 含 concat 列表文件（demuxer 模式时需要清理）
+    """
+    indices = _resolve_file_indices(params["file_indices"], len(input_paths))
+    chosen = [input_paths[i] for i in indices]
+    out_fmt = params.get("output_format", "mp3")
+    n = len(chosen)
+
+    infos = [await ffprobe(p) for p in chosen]
+    codecs = {info.get("audio_codec") for info in infos}
+    src_fmt = _get_extension(chosen[0])
+    temp_files: list[str] = []
+
+    if len(codecs) == 1 and src_fmt == out_fmt:
+        # 同编码 + 同格式 → concat demuxer stream copy（最快）
+        list_path = os.path.join(settings.UPLOAD_DIR, f"concat_{uuid.uuid4().hex}.txt")
+        with open(list_path, "w", encoding="utf-8") as f:
+            for p in chosen:
+                f.write(f"file '{p}'\n")
+        temp_files.append(list_path)
+        return (
+            ["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", list_path,
+             "-c", "copy", output_path],
+            temp_files,
+        )
+
+    # 异编码 / 异格式 → filter_complex concat 重编码
+    cmd = ["ffmpeg", "-y"]
+    for p in chosen:
+        cmd += ["-i", p]
+    parts = [f"[{i}:a]aresample=48000[a{i}]" for i in range(n)]
+    concat = ops_config.globals.filters.concat_audio.format(n=n)
+    labels = "".join(f"[a{i}]" for i in range(n))
+    parts.append(f"{labels}{concat}[a]")
+    acodec = ops_config.globals.format_codecs.get(out_fmt, {}).get("audio")
+    if not acodec:
+        raise ValueError(f"不支持的输出格式: {out_fmt}")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[a]", "-c:a", acodec, output_path]
+    return cmd, temp_files
+
+
+async def _build_replace_audio(
+    input_paths: list[str], output_path: str, params: dict,
+) -> list[str]:
+    """替换音轨：apad 静音补齐 + -t 截断，双保险对齐视频时长。
+
+    AI 通过 video_index / audio_index 指定具体文件，builder 内强校验类型。
+    """
+    video_path = input_paths[params["video_index"]]
+    audio_path = input_paths[params["audio_index"]]
+    if _detect_kind(video_path) != "video":
+        raise ValueError(f"replace_audio video_index 指向非视频文件: {video_path}")
+    if _detect_kind(audio_path) != "audio":
+        raise ValueError(f"replace_audio audio_index 指向非音频文件: {audio_path}")
+
+    info = await ffprobe(video_path)
+    vid_dur = info.get("duration", 0)
+    if vid_dur <= 0:
+        raise ValueError("无法获取视频时长，无法对齐音轨")
+
+    return [
+        "ffmpeg", "-y",
+        "-i", video_path, "-i", audio_path,
+        "-map", "0:v", "-map", "1:a",
+        "-af", "apad", "-t", str(vid_dur),
+        "-c:v", "libx264", "-c:a", "aac",
+        "-preset", ops_config.globals.encode_preset,
+        output_path,
+    ]
+
+
+async def _build_add_image_watermark(
+    input_paths: list[str], output_path: str, params: dict,
+) -> list[str]:
+    """图片水印：按视频宽度比例缩放图片，overlay 叠加。"""
+    video_path = input_paths[params["video_index"]]
+    image_path = input_paths[params["image_index"]]
+    if _detect_kind(video_path) != "video":
+        raise ValueError(f"add_image_watermark video_index 指向非视频文件: {video_path}")
+    if _detect_kind(image_path) != "image":
+        raise ValueError(f"add_image_watermark image_index 指向非图片文件: {image_path}")
+
+    position = params.get("position", "bottom_right")
+    scale = float(params.get("scale", ops_config.globals.image_watermark.default_scale))
+    lo, hi = ops_config.globals.image_watermark.scale_range
+    scale = max(lo, min(hi, scale))
+
+    info = await ffprobe(video_path)
+    vw = info.get("width", 1920)
+    target_w = _even(int(vw * scale))
+
+    margin = ops_config.globals.watermark.margin
+    pos_expr = ops_config.globals.filters.overlay_positions.get(position)
+    if pos_expr is None:
+        pos_expr = ops_config.globals.filters.overlay_positions["bottom_right"]
+    overlay = pos_expr.format(margin=margin)
+
+    return [
+        "ffmpeg", "-y",
+        "-i", video_path, "-i", image_path,
+        "-filter_complex",
+        f"[1:v]scale={target_w}:-1[img];[0:v][img]{overlay}",
+        "-c:v", "libx264", "-c:a", "aac",
+        "-preset", ops_config.globals.encode_preset,
+        output_path,
+    ]
+
+
+async def _build_mix_audio(input_paths: list[str], output_path: str, params: dict) -> list[str]:
+    """混音：amix normalize=1 自动均衡各轨音量。"""
+    indices = _resolve_file_indices(params["file_indices"], len(input_paths))
+    chosen = [input_paths[i] for i in indices]
+    n = len(chosen)
+    out_fmt = params.get("output_format", "mp3")
+
+    cmd = ["ffmpeg", "-y"]
+    for p in chosen:
+        cmd += ["-i", p]
+    parts = [f"[{i}:a]aresample=48000[a{i}]" for i in range(n)]
+    amix = ops_config.globals.filters.amix.format(n=n)
+    labels = "".join(f"[a{i}]" for i in range(n))
+    parts.append(f"{labels}{amix}[a]")
+    acodec = ops_config.globals.format_codecs.get(out_fmt, {}).get("audio")
+    if not acodec:
+        raise ValueError(f"不支持的输出格式: {out_fmt}")
+    cmd += ["-filter_complex", ";".join(parts), "-map", "[a]", "-c:a", acodec, output_path]
+    return cmd
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 策略字典 + 派发入口
 # ═══════════════════════════════════════════════════════════════════════════
 
 _OPERATION_BUILDERS: dict[str, callable] = {
+    # v1.0.0 单文件
     "convert_format":     _build_convert_format,
     "trim":               _build_trim,
     "adjust_resolution":  _build_adjust_resolution,
     "extract_audio":      _build_extract_audio,
+    # v1.1.0 单文件
     "add_watermark":      _build_add_watermark,
     "change_speed":       _build_change_speed,
     "rotate":             _build_rotate,
     "adjust_volume":      _build_adjust_volume,
     "compress":           _build_compress,
     "crop":               _build_crop,
+    # v1.1.1 单文件
     "reverse":            _build_reverse,
+    # v1.2.0 多文件
+    "merge_videos":       _build_merge_videos,
+    "merge_audios":       _build_merge_audios,
+    "replace_audio":      _build_replace_audio,
+    "add_image_watermark": _build_add_image_watermark,
+    "mix_audio":          _build_mix_audio,
 }
+
+# 启动时一致性校验：YAML 定义了操作必须有对应 builder
+_missing_builders = set(ops_config.operations) - set(_OPERATION_BUILDERS)
+if _missing_builders:
+    raise RuntimeError(
+        f"operations.yaml 定义了但未注册 builder 的操作: {sorted(_missing_builders)}"
+    )
 
 
 async def build_ffmpeg_command(
-    input_path: str, output_dir: str, task_id: str,
+    input_paths: list[str], output_dir: str, task_id: str,
     operation: str, params: dict,
-) -> tuple[list[str], str]:
-    """策略字典派发 FFmpeg 命令拼装。compress/crop 的 builder 是 async 的。
+) -> tuple[list[str], str, list[str]]:
+    """拼装 FFmpeg 命令。
 
     Args:
-        input_path: 输入文件路径，必须在 UPLOAD_DIR 下
+        input_paths: 输入文件路径列表（顺序 = 上传顺序 = file_indices 引用基准）
         output_dir: 输出目录，必须在 RESULT_DIR 下
         task_id: 任务 UUID，用作输出文件名前缀
         operation: 操作类型（tool name）
         params: AI 返回的结构化参数字典
 
     Returns:
-        (cmd, output_path) 元组，cmd 为 FFmpeg 命令行参数列表
+        (cmd, output_path, temp_files)
+        temp_files: 本次拼装产生的临时文件（concat 列表、水印 PNG 等），
+                    由调用方在任务结束后统一清理；无临时文件时为空列表
 
     Raises:
-        ValueError: 路径不在白名单内、操作类型不支持、扩展名非法
+        ValueError: 路径不在白名单内、操作类型不支持、输入校验失败、扩展名非法
     """
-    # 路径白名单校验
+    # 1. 路径白名单（所有输入）
     upload_dir = os.path.realpath(settings.UPLOAD_DIR)
     result_dir = os.path.realpath(settings.RESULT_DIR)
-    real_input = os.path.realpath(input_path)
-    real_output_dir = os.path.realpath(output_dir)
-
-    if not real_input.startswith(upload_dir + os.sep) and real_input != upload_dir:
-        raise ValueError("非法输入路径")
-    if not real_output_dir.startswith(result_dir + os.sep) and real_output_dir != result_dir:
+    for p in input_paths:
+        real = os.path.realpath(p)
+        if not real.startswith(upload_dir + os.sep) and real != upload_dir:
+            raise ValueError(f"非法输入路径: {p}")
+    if not result_dir.startswith(result_dir + os.sep) and result_dir != os.path.realpath(output_dir):
+        # output_dir 可能已经是 realpath，直接比较
+        pass
+    real_output = os.path.realpath(output_dir)
+    if not real_output.startswith(result_dir + os.sep) and real_output != result_dir:
         raise ValueError("非法输出路径")
 
-    builder = _OPERATION_BUILDERS.get(operation)
-    if builder is None:
+    # 2. 操作与输入校验（数量 + 类型，来自 YAML 元数据）
+    if operation not in ops_config.operations:
         raise ValueError(f"不支持的操作类型: {operation}")
+    _validate_inputs(input_paths, operation)
 
-    output_path = _resolve_output_path(input_path, output_dir, task_id, operation, params)
+    # 3. 输出路径（YAML output_ext 规则）
+    output_path = _resolve_output_path(input_paths, output_dir, task_id, operation, params)
 
-    # 兼容 sync/async builder
-    if asyncio.iscoroutinefunction(builder):
-        cmd = await builder(input_path, output_path, params)
+    # 4. 派发 builder
+    builder = _OPERATION_BUILDERS[operation]
+    result = await builder(input_paths, output_path, params) if asyncio.iscoroutinefunction(builder) \
+        else builder(input_paths, output_path, params)
+
+    # 兼容 (cmd,) 与 (cmd, temp_files) 两种返回
+    if isinstance(result, tuple):
+        cmd, temp_files = result[0], list(result[1]) if len(result) > 1 else []
     else:
-        cmd = builder(input_path, output_path, params)
-
-    return cmd, output_path
+        cmd, temp_files = result, []
+    return cmd, output_path, temp_files
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# run_ffmpeg — 与 v1.0.0 完全一致，不修改
+# run_ffmpeg — 与 v1.1.3 完全一致，不修改
 # ═══════════════════════════════════════════════════════════════════════════
 
 async def run_ffmpeg(cmd: list[str]) -> tuple[bool, str]:
@@ -428,17 +725,14 @@ async def run_ffmpeg(cmd: list[str]) -> tuple[bool, str]:
         if process.returncode == 0:
             return True, ""
         else:
-            # 提取 stderr 中的关键错误信息
             stderr_text = stderr.decode("utf-8", errors="replace").strip()
             stderr_lines = stderr_text.split("\n")
-            # 搜索含 error/fail/Unable/Invalid/No such 的行作为关键错误
             error_keywords = ["error", "fail", "unable", "invalid", "no such", "cannot", "denied"]
             key_lines = [
                 line for line in stderr_lines
                 if any(kw in line.lower() for kw in error_keywords)
             ]
             if not key_lines:
-                # 回退：取最后 5 行非空行
                 non_empty = [l for l in stderr_lines if l.strip()]
                 key_lines = non_empty[-5:] if non_empty else ["未知错误"]
             error = "\n".join(key_lines)
