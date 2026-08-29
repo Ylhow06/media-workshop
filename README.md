@@ -22,6 +22,8 @@
 - **视频压缩** — 按质量或目标体积压缩
 - **画面裁剪** — 居中裁剪到指定宽高比（1:1、16:9、4:3 等）
 - **倒放** — 视频画面与声音同时倒放，纯音频仅倒放声音（视频限 1 分钟内）
+- **多文件操作** — 支持一次处理最多 9 个文件，含：合并视频、音频拼接、替换音轨、图片水印、混音
+- **图片上传** — 支持 PNG/JPG/JPEG/WebP 图片上传（≤10MB），用于图片水印等辅助场景
 - **双 AI 服务** — 可自备 DeepSeek API Key，未配置时自动使用平台免费的 Agnes 2.5 Flash 模型，支持手动切换
 - **结果操作** — 视频可保存到相册，文件可转发给好友或保存到本地
 - **文件自动清理** — 原始文件处理完即删，结果文件 30 分钟后自动清理
@@ -135,8 +137,9 @@ docker compose up -d
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | POST | `/api/auth/login` | 微信登录 |
-| POST | `/api/upload` | 上传文件 |
-| POST | `/api/tasks` | 提交处理任务 |
+| POST | `/api/upload` | 上传文件（视频/音频/图片） |
+| DELETE | `/api/upload/{file_id}` | 删除已上传但未创建任务的文件（多文件上传失败时清理） |
+| POST | `/api/tasks` | 提交处理任务（支持 `file_ids` 数组） |
 | GET | `/api/tasks/{task_id}` | 查询任务状态 |
 | GET | `/api/tasks` | 历史任务列表 |
 | GET | `/api/download/{task_id}` | 下载结果文件 |
@@ -147,7 +150,7 @@ docker compose up -d
 | GET | `/api/agreements/user` | 获取用户协议 |
 | GET | `/api/agreements/privacy` | 获取隐私协议 |
 
-详见 [开发文档_v1.0](docs/开发文档_v1.0.md) 与 [开发文档_v1.1](docs/开发文档_v1.1.md)
+详见 [开发文档_v1.0](docs/开发文档_v1.0.md)、[开发文档_v1.1](docs/开发文档_v1.1.md) 与 [开发文档_v1.2](docs/开发文档_v1.2.md)
 
 ## 开发说明
 
