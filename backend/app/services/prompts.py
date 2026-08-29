@@ -7,7 +7,7 @@
 import json
 
 
-# ── 操作工具定义（11 个独立工具）──
+# ── 操作工具定义（16 个独立工具）──
 TOOLS = [
     # ── v1.0.0 保留 ──
     {
@@ -164,6 +164,107 @@ TOOLS = [
             "description": "将视频或音频倒放。视频：画面与声音同时倒放；音频：仅倒放声音。",
             "parameters": {"type": "object", "properties": {}, "required": []}
         }
+    },
+    # ── v1.2.0 新增：多文件操作（5 个）──
+    {
+        "type": "function",
+        "function": {
+            "name": "merge_videos",
+            "description": "将多个视频文件按顺序合并为一个视频（首尾拼接）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_indices": {
+                        "type": "array", "items": {"type": "integer"}, "minItems": 2,
+                        "description": "参与合并的文件索引（按上传顺序从0开始），数组顺序即合并顺序"
+                    }
+                },
+                "required": ["file_indices"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "merge_audios",
+            "description": "将多个音频文件按顺序拼接为一个音频。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_indices": {
+                        "type": "array", "items": {"type": "integer"}, "minItems": 2,
+                        "description": "参与拼接的文件索引，数组顺序即拼接顺序"
+                    },
+                    "output_format": {
+                        "type": "string",
+                        "enum": ["mp3", "m4a", "wav", "aac", "flac", "ogg", "wma"],
+                        "description": "目标格式，默认 mp3"
+                    }
+                },
+                "required": ["file_indices"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "replace_audio",
+            "description": "用一段音频替换视频的原有音轨（或为无音轨视频添加音轨），自动对齐时长。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "video_index": {"type": "integer", "description": "视频文件的索引"},
+                    "audio_index": {"type": "integer", "description": "音频文件的索引"}
+                },
+                "required": ["video_index", "audio_index"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_image_watermark",
+            "description": "在视频上叠加图片水印（如 LOGO）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "video_index": {"type": "integer", "description": "视频文件的索引"},
+                    "image_index": {"type": "integer", "description": "图片文件的索引"},
+                    "position": {
+                        "type": "string",
+                        "enum": ["top_left", "top_right", "bottom_left", "bottom_right", "center"],
+                        "description": "水印位置"
+                    },
+                    "scale": {
+                        "type": "number",
+                        "description": "水印宽度占视频宽度的比例，0.1~0.5，默认 0.2"
+                    }
+                },
+                "required": ["video_index", "image_index", "position"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mix_audio",
+            "description": "将多个音频混合为一路，各轨音量自动均衡。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_indices": {
+                        "type": "array", "items": {"type": "integer"}, "minItems": 2,
+                        "description": "参与混音的文件索引"
+                    },
+                    "output_format": {
+                        "type": "string",
+                        "enum": ["mp3", "m4a", "wav", "aac", "flac", "ogg", "wma"],
+                        "description": "目标格式，默认 mp3"
+                    }
+                },
+                "required": ["file_indices"]
+            }
+        }
     }
 ]
 
@@ -180,7 +281,12 @@ SYSTEM_PROMPT = (
     "- rotate：旋转或翻转\n"
     "- change_speed：改变播放速度\n"
     "- add_watermark：叠加文字\n"
-    "- reverse：倒放（视频画面和声音同时倒放，音频文件只倒放声音）"
+    "- reverse：倒放（视频画面和声音同时倒放，音频文件只倒放声音）\n"
+    "- merge_videos：合并多个视频，file_indices 顺序即合并顺序\n"
+    "- merge_audios：拼接多个音频\n"
+    "- replace_audio：用音频替换视频音轨（video_index + audio_index）\n"
+    "- add_image_watermark：叠加图片水印（video_index + image_index）\n"
+    "- mix_audio：多轨混音"
 )
 
 UNSUPPORTED_MESSAGE = "暂不支持此操作，敬请期待后续更新"

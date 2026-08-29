@@ -1,3 +1,8 @@
+"""DeepSeek Function Calling 服务封装。
+
+调用 DeepSeek OpenAI 兼容接口，工具定义和响应解析与 Agnes 共用同一套。
+"""
+
 import httpx
 
 from app.config import settings
@@ -50,14 +55,14 @@ async def verify_api_key(api_key: str) -> tuple[bool, str]:
 
 
 async def get_operation_params(
-    api_key: str, description: str, filename: str
+    api_key: str, description: str, filenames: list[str]
 ) -> tuple[str, dict]:
     """调用 DeepSeek Function Calling，将自然语言描述映射为结构化操作参数。
 
     Args:
         api_key: DeepSeek API Key（明文）
         description: 用户输入的任务描述
-        filename: 原始文件名（用于 AI 理解文件上下文）
+        filenames: 上传文件的名称列表（按上传顺序），用于 AI 理解文件上下文
 
     Returns:
         (tool_name, params) 元组，如 ("convert_format", {"output_format": "mp3"})
@@ -66,6 +71,9 @@ async def get_operation_params(
         httpx.TimeoutException: API 调用超时
         ValueError: API 返回异常或操作类型不支持
     """
+    file_list = "\n".join(f"{i}: {name}" for i, name in enumerate(filenames))
+    user_content = f"文件列表:\n{file_list}\n\n用户要求: {description}"
+
     async with httpx.AsyncClient(timeout=30.0) as client:
         response = await client.post(
             f"{settings.DEEPSEEK_BASE_URL}/chat/completions",
@@ -77,7 +85,7 @@ async def get_operation_params(
                 "model": "deepseek-chat",
                 "messages": [
                     {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": f"文件名: {filename}\n用户要求: {description}"},
+                    {"role": "user", "content": user_content},
                 ],
                 "tools": TOOLS,
                 "tool_choice": "auto",

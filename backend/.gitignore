@@ -1,6 +1,5 @@
 # 上传和结果文件
-data/uploads/
-data/results/
+/data/
 
 # 环境变量
 .env
