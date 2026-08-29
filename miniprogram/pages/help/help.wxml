@@ -78,6 +78,32 @@
         <text class="op-desc">让视频或音频倒着播放，视频支持 1 分钟以内（需占用较多内存）</text>
         <text class="op-example">"把视频倒过来播放"、"倒放这段音频"</text>
       </view>
+      <!-- v1.2.0 新增：多文件操作 -->
+      <view class="op-item">
+        <text class="op-name">合并视频</text>
+        <text class="op-desc">将多个视频按顺序拼接为一个（最多9个）</text>
+        <text class="op-example">"把这两个视频合并成一个"、"拼接这三个视频"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">拼接音频</text>
+        <text class="op-desc">将多个音频按顺序首尾相连</text>
+        <text class="op-example">"把这两段音频拼接起来"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">替换音轨</text>
+        <text class="op-desc">用一段音频替换视频原声，自动对齐时长</text>
+        <text class="op-example">"给视频换背景音乐"、"替换这段视频的音轨"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">图片水印</text>
+        <text class="op-desc">在视频上叠加图片（如LOGO），可调位置和大小</text>
+        <text class="op-example">"给视频加图片水印"、"在右下角放一个LOGO"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">混音</text>
+        <text class="op-desc">将多个音频混合为一路，音量自动均衡</text>
+        <text class="op-example">"把这两首歌混在一起"、"混音"</text>
+      </view>
     </view>
   </view>
 

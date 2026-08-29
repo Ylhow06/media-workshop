@@ -74,9 +74,17 @@ Page({
   async loadTaskDetail(taskId) {
     try {
       const detail = await app.request('/api/tasks/' + taskId);
+      // 预计算输入文件的格式化大小和类型标签（WXML 无法直接调用 formatSize）
+      const files = (detail.files || []).map(f => ({
+        ...f,
+        sizeText: formatSize(f.file_size),
+        kindLabel: f.kind === 'video' ? '视频' : (f.kind === 'audio' ? '音频' : '图片'),
+      }));
+      // 所有输入文件大小总和
+      const totalSize = (files || []).reduce((sum, f) => sum + (f.file_size || 0), 0);
       const tasks = this.data.tasks.map(t => {
         if (t.task_id === taskId) {
-          return { ...t, _detail: detail };
+          return { ...t, _detail: { ...detail, files, totalSizeText: formatSize(totalSize) } };
         }
         return t;
       });

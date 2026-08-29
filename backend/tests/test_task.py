@@ -250,3 +250,53 @@ class TestUploadImage:
         )
         assert resp.status_code == 400
         assert "不支持的文件格式" in resp.json()["detail"]
+
+
+class TestDeleteUploadedFile:
+    """删除已上传文件接口（清理多文件上传中途失败的孤儿文件）"""
+
+    @pytest.mark.asyncio
+    async def test_delete_unreferenced_file(self, client, auth_headers):
+        """删除未被任务引用的上传文件成功"""
+        upload_dir = settings.UPLOAD_DIR
+        fid = "del_orphan_fid"
+        p = os.path.join(upload_dir, f"{fid}.mp4")
+        with open(p, "wb") as f:
+            f.write(b"\x00" * 100)
+        assert os.path.isfile(p)
+
+        resp = client.delete(f"/api/upload/{fid}", headers=auth_headers)
+        assert resp.status_code == 200
+        assert not os.path.isfile(p)   # 文件已删除
+
+    @pytest.mark.asyncio
+    async def test_delete_nonexistent_file(self, client, auth_headers):
+        """文件不存在 → 404"""
+        resp = client.delete("/api/upload/nonexistent_xyz", headers=auth_headers)
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_delete_task_referenced_file_blocked(self, client, auth_headers, test_user_with_api_key):
+        """已被任务引用的文件不允许删除 → 400"""
+        upload_dir = settings.UPLOAD_DIR
+        fid = "del_ref_fid"
+        p = os.path.join(upload_dir, f"{fid}.mp4")
+        with open(p, "wb") as f:
+            f.write(b"\x00" * 100)
+
+        # 创建任务引用该文件
+        create_resp = client.post(
+            "/api/tasks",
+            headers=auth_headers,
+            json={"file_id": fid, "description": "转MP3"},
+        )
+        assert create_resp.status_code == 201
+
+        # 删除应被拒绝
+        resp = client.delete(f"/api/upload/{fid}", headers=auth_headers)
+        assert resp.status_code == 400
+        assert "已被任务引用" in resp.json()["detail"]
+        # 文件仍在
+        assert os.path.isfile(p)
+
+        os.remove(p)

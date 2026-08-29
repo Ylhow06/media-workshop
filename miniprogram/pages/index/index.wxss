@@ -54,6 +54,84 @@
   font-size: 24rpx;
 }
 
+/* ── 文件列表（多文件）── */
+.file-list {
+  margin-top: 20rpx;
+  border: 2rpx solid var(--border-light);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.file-item {
+  display: flex;
+  align-items: center;
+  padding: 16rpx 20rpx;
+  border-bottom: 1rpx solid var(--border-light);
+}
+
+.file-item:last-child {
+  border-bottom: none;
+}
+
+.file-kind-icon {
+  width: 56rpx;
+  font-size: 32rpx;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.file-info {
+  flex: 1;
+  min-width: 0;
+  margin-right: 16rpx;
+}
+
+.file-name {
+  display: block;
+  font-size: 26rpx;
+  color: var(--text-color);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-size {
+  display: block;
+  font-size: 22rpx;
+  color: var(--text-secondary);
+  margin-top: 4rpx;
+}
+
+.file-actions {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  flex-shrink: 0;
+}
+
+.move-btn {
+  width: 48rpx;
+  height: 48rpx;
+  line-height: 48rpx;
+  text-align: center;
+  border-radius: 8rpx;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  font-size: 28rpx;
+}
+
+.remove-btn {
+  width: 48rpx;
+  height: 48rpx;
+  line-height: 48rpx;
+  text-align: center;
+  border-radius: 8rpx;
+  background: var(--error-light, #FDECEC);
+  color: var(--error-color);
+  font-size: 26rpx;
+}
+
 /* ── 输入区 ── */
 .input-card {
   margin: 0 20rpx;

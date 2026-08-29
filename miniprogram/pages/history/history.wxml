@@ -40,7 +40,14 @@
       <view class="task-detail" wx:if="{{expandedId === item.task_id}}">
         <view class="detail-row">
           <text class="detail-label">源文件大小</text>
-          <text class="detail-value">{{item.fileSizeText}}</text>
+          <text class="detail-value">{{item._detail.totalSizeText || item.fileSizeText}}</text>
+        </view>
+        <!-- 输入文件列表（多文件任务；单文件也展示便于核对） -->
+        <view class="detail-row" wx:if="{{item._detail.files && item._detail.files.length > 0}}">
+          <text class="detail-label">输入文件</text>
+          <view class="detail-value detail-files">
+            <view class="detail-file" wx:for="{{item._detail.files}}" wx:for-item="f" wx:key="seq">{{index + 1}}. {{f.original_filename}}（{{f.kindLabel}} · {{f.sizeText}}）</view>
+          </view>
         </view>
         <view class="detail-row">
           <text class="detail-label">操作类型</text>

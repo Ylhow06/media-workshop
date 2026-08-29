@@ -3,13 +3,29 @@
   <!-- 上传区 -->
   <view class="upload-card">
     <view class="upload-area hover-scale" bindtap="chooseFile">
-      <image wx:if="{{!filePath}}" class="upload-icon" src="/images/upload.png" mode="aspectFit"/>
-      <text wx:if="{{!filePath}}" class="upload-hint">点击上传视频或音频文件（支持从聊天记录选择）</text>
-      <block wx:else>
-        <text class="filename">{{fileName}}</text>
-        <text class="filesize">{{fileSize}}</text>
-        <text class="retry-text">点击重新选择</text>
-      </block>
+      <image wx:if="{{files.length === 0}}" class="upload-icon" src="/images/upload.png" mode="aspectFit"/>
+      <text wx:if="{{files.length === 0}}" class="upload-hint">点击上传音视频/图片文件（支持多选，最多9个）</text>
+      <text wx:else class="upload-hint">点击继续添加文件（当前 {{files.length}} 个，最多9个）</text>
+    </view>
+
+    <!-- 文件列表 -->
+    <view class="file-list" wx:if="{{files.length > 0}}">
+      <view class="file-item" wx:for="{{files}}" wx:key="id">
+        <view class="file-kind-icon">
+          <text wx:if="{{item.kind === 'video'}}">🎬</text>
+          <text wx:elif="{{item.kind === 'audio'}}">🎵</text>
+          <text wx:elif="{{item.kind === 'image'}}">🖼️</text>
+        </view>
+        <view class="file-info">
+          <text class="file-name">{{item.name}}</text>
+          <text class="file-size">{{formatSize(item.size)}}</text>
+        </view>
+        <view class="file-actions">
+          <text class="move-btn" catchtap="moveFile" data-id="{{item.id}}" data-dir="-1">↑</text>
+          <text class="move-btn" catchtap="moveFile" data-id="{{item.id}}" data-dir="1">↓</text>
+          <text class="remove-btn" catchtap="removeFile" data-id="{{item.id}}">✕</text>
+        </view>
+      </view>
     </view>
   </view>
 
@@ -17,7 +33,7 @@
   <view class="input-card">
     <textarea
       class="task-input"
-      placeholder="描述你想做的处理，例如：转MP3 / 裁剪前10秒 / 加水印 / 慢放 / 旋转 / 调音量 / 压缩 / 裁成16:9"
+      placeholder="描述你想做的处理，例如：转MP3 / 合并视频 / 换背景音乐 / 加水印 / 混音 / 裁剪 / 压缩"
       value="{{description}}"
       bindinput="onInputChange"
       auto-height
@@ -72,7 +88,7 @@
     <view class="feature-item hover-scale">
       <text class="feature-icon">🔄</text>
       <text class="feature-title">支持多种格式</text>
-      <text class="feature-desc">视频、音频多格式支持，自由转换</text>
+      <text class="feature-desc">视频、音频、图片多格式，自由转换与组合</text>
     </view>
     <view class="feature-item hover-scale">
       <text class="feature-icon">🔒</text>

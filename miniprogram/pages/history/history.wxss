@@ -165,6 +165,19 @@
   line-height: 1.6;
 }
 
+.detail-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.detail-file {
+  font-size: 24rpx;
+  color: var(--text-color);
+  line-height: 1.4;
+  word-break: break-all;
+}
+
 .error-value {
   color: var(--error-color) !important;
 }
