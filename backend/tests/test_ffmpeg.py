@@ -14,7 +14,7 @@ from unittest.mock import patch, AsyncMock, MagicMock
 
 from app.config import settings
 from app.services.ffmpeg_service import (
-    build_ffmpeg_command, run_ffmpeg, _detect_kind, _validate_inputs,
+    build_ffmpeg_command, run_ffmpeg, detect_kind, _validate_inputs,
     _resolve_file_indices, ops_config,
 )
 
@@ -752,12 +752,12 @@ class TestOutputExtRules:
 
 class TestHelpers:
     def test_detect_kind(self):
-        assert _detect_kind("video.mp4") == "video"
-        assert _detect_kind("audio.mp3") == "audio"
-        assert _detect_kind("img.png") == "image"
-        assert _detect_kind("img.jpg") == "image"
-        assert _detect_kind("img.jpeg") == "image"
-        assert _detect_kind("img.webp") == "image"
+        assert detect_kind("video.mp4") == "video"
+        assert detect_kind("audio.mp3") == "audio"
+        assert detect_kind("img.png") == "image"
+        assert detect_kind("img.jpg") == "image"
+        assert detect_kind("img.jpeg") == "image"
+        assert detect_kind("img.webp") == "image"
 
     def test_parse_fps(self):
         from app.services.ffmpeg_service import _parse_fps
@@ -776,19 +776,35 @@ class TestHelpers:
 
 class TestRunFFmpeg:
     @pytest.mark.asyncio
-    async def test_execute_nonexistent_file(self):
-        """mock 子进程返回非零退出码，验证错误提取逻辑"""
+    async def test_execute_failure_returns_unified_message(self):
+        """FFmpeg 执行失败：返回统一友好描述，详细 stderr 不返回给上层（走日志）"""
         cmd = ["ffmpeg", "-y", "-i", "/nonexistent/file.mp4", "/tmp/out.mp3"]
         with patch("app.services.ffmpeg_service.asyncio.create_subprocess_exec") as mock_exec:
             mock_proc = MagicMock()
             mock_proc.communicate = AsyncMock(
-                return_value=(b"", b"Error: nonexistent/file.mp4: No such file\n")
+                return_value=(b"", b"Error: /nonexistent/file.mp4: No such file\n")
             )
             mock_proc.returncode = 1
             mock_exec.return_value = mock_proc
             success, error = await run_ffmpeg(cmd)
         assert success is False
-        assert len(error) > 0
+        # 返回统一描述，不含具体 ffmpeg stderr 技术细节
+        from app.services.ffmpeg_service import FFMPEG_ERROR_MESSAGE
+        assert error == FFMPEG_ERROR_MESSAGE
+        assert "No such file" not in error
+
+    @pytest.mark.asyncio
+    async def test_execute_success(self):
+        """FFmpeg 执行成功 → (True, "")"""
+        cmd = ["ffmpeg", "-y", "-i", "in.mp4", "out.mp4"]
+        with patch("app.services.ffmpeg_service.asyncio.create_subprocess_exec") as mock_exec:
+            mock_proc = MagicMock()
+            mock_proc.communicate = AsyncMock(return_value=(b"", b""))
+            mock_proc.returncode = 0
+            mock_exec.return_value = mock_proc
+            success, error = await run_ffmpeg(cmd)
+        assert success is True
+        assert error == ""
 
 
 # ═══════════════════════ 启动一致性校验 ═══════════════════════════════

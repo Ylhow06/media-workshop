@@ -11,15 +11,14 @@ v1.2.0 架构变更：
 
 import asyncio
 import json
+import logging
 import os
-import tempfile
 import uuid
 from fractions import Fraction
 from typing import Any
 
 from app.config import settings
 from app.services.operation_config import ops_config
-
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 文件类型判定
@@ -42,7 +41,7 @@ def _get_extension(filepath: str) -> str:
     return ext.lstrip(".").lower() if ext else "mp4"
 
 
-def _detect_kind(filepath: str) -> str:
+def detect_kind(filepath: str) -> str:
     """按扩展名判定文件类型。"""
     ext = _get_extension(filepath)
     if ext in _IMAGE_EXTENSIONS:
@@ -93,7 +92,7 @@ async def ffprobe(file_path: str) -> dict:
     result["bit_rate"] = int(fmt.get("bit_rate", 0))
 
     video_codec = audio_codec = None
-    r_frame_rate = ""
+    _r_frame_rate = ""
     sample_rate = ""
 
     for stream in data.get("streams", []):
@@ -131,7 +130,7 @@ def _validate_inputs(input_paths: list[str], operation: str) -> None:
             f"{operation} 最多支持 {spec.inputs.max} 个输入文件，当前 {len(input_paths)} 个"
         )
     for p in input_paths:
-        kind = _detect_kind(p)
+        kind = detect_kind(p)
         if kind not in spec.inputs.kinds:
             raise ValueError(
                 f"{operation} 不支持该输入类型（期望 {spec.inputs.kinds}）: {os.path.basename(p)}"
@@ -169,7 +168,7 @@ def _resolve_output_path(
     elif rule.rule == "param":
         ext = params.get(rule.param) or rule.default
     elif rule.rule == "video_or_input":
-        ext = "mp4" if _detect_kind(input_paths[0]) == "video" else _get_extension(input_paths[0])
+        ext = "mp4" if detect_kind(input_paths[0]) == "video" else _get_extension(input_paths[0])
     else:
         raise ValueError(f"未知输出扩展名规则: {rule.rule}")
     if ext not in _VALID_EXTENSIONS:
@@ -408,7 +407,7 @@ async def _build_reverse(input_paths: list[str], output_path: str, _params: dict
     reverse 滤镜需将整段视频解码缓存到内存，内存占用与时长正相关。
     音频使用 areverse 滤镜，内存占用极小，不限制时长。
     """
-    is_audio = _detect_kind(input_paths[0]) == "audio"
+    is_audio = detect_kind(input_paths[0]) == "audio"
     info = await ffprobe(input_paths[0])
     duration = info.get("duration", 0)
     if not is_audio and duration > settings.REVERSE_MAX_DURATION_SECONDS:
@@ -525,9 +524,9 @@ async def _build_replace_audio(
     """
     video_path = input_paths[params["video_index"]]
     audio_path = input_paths[params["audio_index"]]
-    if _detect_kind(video_path) != "video":
+    if detect_kind(video_path) != "video":
         raise ValueError(f"replace_audio video_index 指向非视频文件: {video_path}")
-    if _detect_kind(audio_path) != "audio":
+    if detect_kind(audio_path) != "audio":
         raise ValueError(f"replace_audio audio_index 指向非音频文件: {audio_path}")
 
     info = await ffprobe(video_path)
@@ -552,9 +551,9 @@ async def _build_add_image_watermark(
     """图片水印：按视频宽度比例缩放图片，overlay 叠加。"""
     video_path = input_paths[params["video_index"]]
     image_path = input_paths[params["image_index"]]
-    if _detect_kind(video_path) != "video":
+    if detect_kind(video_path) != "video":
         raise ValueError(f"add_image_watermark video_index 指向非视频文件: {video_path}")
-    if _detect_kind(image_path) != "image":
+    if detect_kind(image_path) != "image":
         raise ValueError(f"add_image_watermark image_index 指向非图片文件: {image_path}")
 
     position = params.get("position", "bottom_right")
@@ -696,18 +695,26 @@ async def build_ffmpeg_command(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# run_ffmpeg — 与 v1.1.3 完全一致，不修改
+# run_ffmpeg — 详细错误只写日志，对用户返回统一友好描述
 # ═══════════════════════════════════════════════════════════════════════════
 
+logger = logging.getLogger(__name__)
+
+# FFmpeg 执行失败时对用户的统一描述（技术细节通过日志排查）
+FFMPEG_ERROR_MESSAGE = "文件处理失败，请稍后重试或检查文件是否有效"
+
+
 async def run_ffmpeg(cmd: list[str]) -> tuple[bool, str]:
-    """异步执行 FFmpeg 命令，返回 (成功标志, 错误信息)。
+    """异步执行 FFmpeg 命令。
 
     Args:
         cmd: FFmpeg 命令行参数列表
 
     Returns:
-        (True, "") 成功时； (False, error_message) 失败时
+        (True, "") 成功时；(False, 统一友好描述) 失败时。
+        失败的具体错误信息（stderr/退出码/超时等）仅记录到服务日志，不返回给上层。
     """
+    cmd_str = " ".join(cmd)
     try:
         process = await asyncio.create_subprocess_exec(
             *cmd,
@@ -723,23 +730,22 @@ async def run_ffmpeg(cmd: list[str]) -> tuple[bool, str]:
             process.kill()
             await process.wait()
             timeout_minutes = settings.FFMPEG_TIMEOUT_SECONDS // 60
-            return False, f"处理超时（>{timeout_minutes}分钟）"
+            logger.error(
+                "FFmpeg 处理超时（>%s 分钟）: %s", timeout_minutes, cmd_str
+            )
+            return False, FFMPEG_ERROR_MESSAGE
 
         if process.returncode == 0:
             return True, ""
-        else:
-            stderr_text = stderr.decode("utf-8", errors="replace").strip()
-            stderr_lines = stderr_text.split("\n")
-            error_keywords = ["error", "fail", "unable", "invalid", "no such", "cannot", "denied"]
-            key_lines = [
-                line for line in stderr_lines
-                if any(kw in line.lower() for kw in error_keywords)
-            ]
-            if not key_lines:
-                non_empty = [l for l in stderr_lines if l.strip()]
-                key_lines = non_empty[-5:] if non_empty else ["未知错误"]
-            error = "\n".join(key_lines)
-            return False, error
+
+        stderr_text = stderr.decode("utf-8", errors="replace").strip()
+        stdout_text = stdout.decode("utf-8", errors="replace").strip()
+        logger.error(
+            "FFmpeg 执行失败（退出码 %s）\n命令: %s\nstderr:\n%s\nstdout:\n%s",
+            process.returncode, cmd_str, stderr_text, stdout_text,
+        )
+        return False, FFMPEG_ERROR_MESSAGE
 
     except FileNotFoundError:
-        return False, "服务器未安装 FFmpeg"
+        logger.error("FFmpeg 未安装，无法执行命令: %s", cmd_str)
+        return False, "服务器处理服务异常，请稍后重试"

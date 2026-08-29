@@ -187,13 +187,13 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "merge_audios",
-            "description": "将多个音频文件按顺序拼接为一个音频。",
+            "description": "将多个音频文件按顺序拼接为一个音频。仅支持纯音频文件（如 MP3/WAV），不支持视频文件。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "file_indices": {
                         "type": "array", "items": {"type": "integer"}, "minItems": 2,
-                        "description": "参与拼接的文件索引，数组顺序即拼接顺序"
+                        "description": "参与拼接的文件索引（仅音频），数组顺序即拼接顺序"
                     },
                     "output_format": {
                         "type": "string",
@@ -209,7 +209,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "replace_audio",
-            "description": "用一段音频替换视频的原有音轨（或为无音轨视频添加音轨），自动对齐时长。",
+            "description": "用一段音频替换视频的原有音轨（或为无音轨视频添加音轨），自动对齐时长。注意：此操作会用新音轨覆盖视频原音轨。",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -283,10 +283,13 @@ SYSTEM_PROMPT = (
     "- add_watermark：叠加文字\n"
     "- reverse：倒放（视频画面和声音同时倒放，音频文件只倒放声音）\n"
     "- merge_videos：合并多个视频，file_indices 顺序即合并顺序\n"
-    "- merge_audios：拼接多个音频\n"
-    "- replace_audio：用音频替换视频音轨（video_index + audio_index）\n"
+    "- merge_audios：拼接多个音频（仅纯音频文件）\n"
+    "- replace_audio：用音频替换视频音轨（会覆盖原音轨；video_index + audio_index）\n"
     "- add_image_watermark：叠加图片水印（video_index + image_index）\n"
-    "- mix_audio：多轨混音"
+    "- mix_audio：多轨混音（仅纯音频文件）\n"
+    "\n输入类型约束：\n"
+    "- merge_audios / mix_audio 仅接受纯音频文件；若上传的文件包含视频，不要选择这两个工具\n"
+    "- 若用户要求给视频加配音但保留原音（不覆盖原音），当前版本暂不支持此操作，请回复'暂不支持此操作'"
 )
 
 UNSUPPORTED_MESSAGE = "暂不支持此操作，敬请期待后续更新"

@@ -4,6 +4,7 @@ import uuid
 from typing import cast
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -22,7 +23,7 @@ from app.schemas.task import (
 )
 from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.tasks import get_arq_pool
-from app.services.ffmpeg_service import _detect_kind
+from app.services.ffmpeg_service import detect_kind
 
 
 def _sanitize_ffmpeg(cmd: str | None, input_paths: list[str], result_path: str | None) -> str | None:
@@ -50,7 +51,8 @@ def _sanitize_ffmpeg(cmd: str | None, input_paths: list[str], result_path: str |
 
 def _get_task_input_paths(db: Session, task: Task) -> list[str]:
     """读取任务的全部输入路径（多文件任务从 task_files；单文件回退 tasks.input_path）。"""
-    records = db.query(TaskFile).filter_by(task_id=task.task_id).order_by(TaskFile.seq).all()
+    stmt = select(TaskFile).where(TaskFile.task_id == task.task_id).order_by(TaskFile.seq)
+    records = list(db.execute(stmt).scalars().all())
     if records:
         return [r.input_path for r in records]
     return [task.input_path] if task.input_path else []
@@ -65,7 +67,8 @@ def _get_result_ext(task: Task) -> str | None:
 
 def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
     """读取 task_files 记录（多文件任务）；单文件任务返回 [主文件]。"""
-    records = db.query(TaskFile).filter_by(task_id=task.task_id).order_by(TaskFile.seq).all()
+    stmt = select(TaskFile).where(TaskFile.task_id == task.task_id).order_by(TaskFile.seq)
+    records = list(db.execute(stmt).scalars().all())
     if records:
         return [
             TaskFileInfo(
@@ -77,7 +80,7 @@ def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
             for r in records
         ]
     # 兼容：单文件任务（v1.1.3）无 task_files 记录
-    kind = _detect_kind(task.input_path) if task.input_path else "video"
+    kind = detect_kind(task.input_path) if task.input_path else "video"
     return [TaskFileInfo(seq=0, original_filename=task.original_filename,
                          file_size=task.file_size, kind=kind)]
 
@@ -145,7 +148,7 @@ async def create_task(
             original_filename=name,
             file_size=size,
             seq=seq,
-            kind=_detect_kind(path),
+            kind=detect_kind(path),
         ))
     db.commit()
 

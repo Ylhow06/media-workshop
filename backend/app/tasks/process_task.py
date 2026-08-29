@@ -25,8 +25,7 @@ from app.models.task_file import TaskFile
 from app.services.deepseek_service import get_operation_params as deepseek_get_params
 from app.services.agnes_service import get_operation_params as agnes_get_params
 from app.services.encryption_service import decrypt
-from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg
-from app.services.ffmpeg_service import _detect_kind
+from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg, detect_kind
 
 logger = logging.getLogger(__name__)
 RESULT_RETENTION_SECONDS = 30 * 60  # 结果文件保留 30 分钟
@@ -72,7 +71,7 @@ def _get_task_inputs(db, task: Task) -> list[dict]:
             for r in records
         ]
     # 兼容单文件任务
-    kind = _detect_kind(task.input_path) if task.input_path else "video"
+    kind = detect_kind(task.input_path) if task.input_path else "video"
     return [{
         "input_path": task.input_path,
         "original_filename": task.original_filename,
