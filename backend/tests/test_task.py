@@ -156,6 +156,45 @@ class TestGetTask:
 
         os.remove(p)
 
+    @pytest.mark.asyncio
+    async def test_get_task_sanitizes_all_input_paths(self, client, auth_headers, test_user_with_api_key, db_session):
+        """多文件任务的 ffmpeg 命令脱敏覆盖所有输入路径（input0/input1/...）"""
+        upload_dir = settings.UPLOAD_DIR
+        fids = ["sfid1", "sfid2"]
+        paths = []
+        for fid in fids:
+            p = os.path.join(upload_dir, f"{fid}.mp4")
+            with open(p, "wb") as f:
+                f.write(b"\x00" * 100)
+            paths.append(p)
+
+        create_resp = client.post(
+            "/api/tasks",
+            headers=auth_headers,
+            json={"file_ids": fids, "description": "合并视频", "original_filename": "v1.mp4"},
+        )
+        task_id = create_resp.json()["task_id"]
+
+        # 手动给任务写入含两个输入路径的 ffmpeg 命令（模拟合并）
+        from app.models.task import Task
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        cmd = (f"ffmpeg -y -i {paths[0]} -i {paths[1]} "
+               f"-filter_complex concat=n=2:v=1:a=1 output.mp4")
+        task.ffmpeg_command = cmd
+        db_session.commit()
+
+        get_resp = client.get(f"/api/tasks/{task_id}", headers=auth_headers)
+        assert get_resp.status_code == 200
+        display_cmd = get_resp.json()["ffmpeg_command"]
+        # 两个输入路径都脱敏为 input0/input1，且不含真实路径
+        assert paths[0] not in display_cmd
+        assert paths[1] not in display_cmd
+        assert "input0" in display_cmd
+        assert "input1" in display_cmd
+
+        for p in paths:
+            os.remove(p)
+
 
 class TestUploadImage:
     """upload 接口图片支持测试"""

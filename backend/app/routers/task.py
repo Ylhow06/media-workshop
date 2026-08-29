@@ -25,17 +25,35 @@ from app.tasks import get_arq_pool
 from app.services.ffmpeg_service import _detect_kind
 
 
-def _sanitize_ffmpeg(cmd: str | None, input_path: str | None, result_path: str | None) -> str | None:
-    """将 ffmpeg 命令中的实际文件路径替换为 input/output/watermark 占位符"""
+def _sanitize_ffmpeg(cmd: str | None, input_paths: list[str], result_path: str | None) -> str | None:
+    """将 ffmpeg 命令中的实际文件路径替换为 input0/input1/.../output/watermark 占位符。
+
+    Args:
+        cmd: 原始 ffmpeg 命令
+        input_paths: 全部输入文件路径（多文件时按序替换为 input0/input1/...）
+        result_path: 结果文件路径（替换为 output），若存在水印 PNG 同时脱敏
+
+    Returns:
+        脱敏后的命令字符串；cmd 为空时返回 None
+    """
     if not cmd:
         return None
-    if input_path:
-        cmd = cmd.replace(input_path, "input")
+    for i, p in enumerate(input_paths):
+        if p:
+            cmd = cmd.replace(p, f"input{i}")
     if result_path:
         cmd = cmd.replace(result_path, "output")
         wm_path = result_path.replace(".mp4", "_wm.png")
         cmd = cmd.replace(wm_path, "watermark")
     return cmd
+
+
+def _get_task_input_paths(db: Session, task: Task) -> list[str]:
+    """读取任务的全部输入路径（多文件任务从 task_files；单文件回退 tasks.input_path）。"""
+    records = db.query(TaskFile).filter_by(task_id=task.task_id).order_by(TaskFile.seq).all()
+    if records:
+        return [r.input_path for r in records]
+    return [task.input_path] if task.input_path else []
 
 
 def _get_result_ext(task: Task) -> str | None:
@@ -208,7 +226,9 @@ async def get_task(
         except json.JSONDecodeError:
             ai_params = task.ai_params
 
-    display_cmd = _sanitize_ffmpeg(task.ffmpeg_command, task.input_path, task.result_path)
+    display_cmd = _sanitize_ffmpeg(
+        task.ffmpeg_command, _get_task_input_paths(db, task), task.result_path
+    )
 
     return TaskDetailResponse(
         task_id=task.task_id,
