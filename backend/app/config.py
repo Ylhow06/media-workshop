@@ -60,6 +60,13 @@ class Settings:
     AGNES_API_KEY: str = os.getenv("AGNES_API_KEY", "")
     AGNES_BASE_URL: str = os.getenv("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1")
 
+    # v1.2.0 新增：FFmpeg 参数 YAML 路径 + 图片上传大小限制
+    FFMPEG_OPS_YAML: str = os.getenv(
+        "FFMPEG_OPS_YAML",
+        os.path.join(os.path.dirname(__file__), "config", "operations.yaml"),
+    )
+    MAX_IMAGE_SIZE_MB: int = int(os.getenv("MAX_IMAGE_SIZE_MB", "10"))
+
     @property
     def has_agnes_key(self) -> bool:
         return bool(self.AGNES_API_KEY.strip())

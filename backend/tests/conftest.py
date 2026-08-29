@@ -24,6 +24,9 @@ os.environ.setdefault("TASK_POLL_MAX_SECONDS", "300")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379")
 os.environ.setdefault("AGNES_API_KEY", "")
 os.environ.setdefault("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1")
+# v1.2.0：指向测试用的 YAML（由 test_operation_config.py 的 fixture 覆盖）
+os.environ.setdefault("FFMPEG_OPS_YAML", "./app/config/operations.yaml")
+os.environ.setdefault("MAX_IMAGE_SIZE_MB", "10")
 
 # 使用内存数据库进行测试
 TEST_DATABASE_URL = "sqlite:///:memory:"

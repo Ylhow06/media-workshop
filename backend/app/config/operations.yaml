@@ -1,0 +1,166 @@
+# ══════════════════════════════════════════════════════════════════
+# 言影智剪 — FFmpeg 参数配置
+# 所有 FFmpeg 相关"数据"集中于此，逻辑在 ffmpeg_service.py。
+# 修改参数只改本文件，不改 Python 代码。
+# ══════════════════════════════════════════════════════════════════
+
+globals:
+  # ── 格式 → 编码器组合 ──────────────────────────────────────────
+  # video: null 表示该容器格式无视频流（纯音频）
+  format_codecs:
+    mp3:  { video: null,         audio: "libmp3lame" }
+    mp4:  { video: "libx264",    audio: "aac" }
+    ogg:  { video: null,         audio: "libvorbis" }
+    avi:  { video: "libx264",    audio: "aac" }
+    mov:  { video: "libx264",    audio: "aac" }
+    mkv:  { video: "libx264",    audio: "aac" }
+    wav:  { video: null,         audio: "pcm_s16le" }
+    flac: { video: null,         audio: "flac" }
+    aac:  { video: null,         audio: "aac" }
+    m4a:  { video: null,         audio: "aac" }
+    wma:  { video: null,         audio: "wmav2" }
+
+  # ── 压缩 CRF 映射（compress 操作的 quality 枚举）──────────────
+  crf_map:
+    low: 35
+    medium: 28
+    high: 23
+
+  # ── 编码通用预设 ──────────────────────────────────────────────
+  encode_preset: "medium"
+
+  # ── 文字水印默认值（PIL 渲染参数）─────────────────────────────
+  watermark:
+    margin: 20                  # overlay 距视频边缘像素数
+    opacity_alpha: 128          # 0-255，128 = 50% 白色半透明
+    default_font_size: 24
+
+  # ── 图片水印默认值 ────────────────────────────────────────────
+  image_watermark:
+    default_scale: 0.2          # 水印宽度占视频宽度的比例
+    scale_range: [0.1, 0.5]     # 允许范围 [min, max]
+
+  # ── 滤镜表达式模板 ────────────────────────────────────────────
+  filters:
+    # overlay 位置表达式（{margin} 由 Python 替换）
+    overlay_positions:
+      top_left:     "overlay={margin}:{margin}"
+      top_right:    "overlay=main_w-overlay_w-{margin}:{margin}"
+      bottom_left:  "overlay={margin}:main_h-overlay_h-{margin}"
+      bottom_right: "overlay=main_w-overlay_w-{margin}:main_h-overlay_h-{margin}"
+      center:       "overlay=(main_w-overlay_w)/2:(main_h-overlay_h)/2"
+    # concat 模板
+    concat_video: "concat=n={n}:v=1:a=1"
+    concat_audio: "concat=n={n}:v=0:a=1"
+    # 混音
+    amix: "amix=inputs={n}:normalize=1"
+    # 缩放到固定尺寸并保持宽高比（letterbox 填充）
+    scale_fit: "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+
+
+# ══════════════════════════════════════════════════════════════════
+# 操作定义：每个操作的输入约束、输出扩展名规则、是否需要 ffprobe/PIL
+# ══════════════════════════════════════════════════════════════════
+operations:
+
+  # ── v1.0.0/v1.1.0/v1.1.1：单文件操作（11 种）──────────────────
+
+  convert_format:
+    inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
+    output_ext: { rule: "param", param: "output_format", default: "mp4" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  trim:
+    inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
+    output_ext: { rule: "input" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  adjust_resolution:
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  extract_audio:
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp3" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  add_watermark:
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: false
+    needs_pil: true
+
+  change_speed:
+    inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
+    output_ext: { rule: "video_or_input" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  rotate:
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  adjust_volume:
+    inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
+    output_ext: { rule: "input" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  compress:
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  crop:
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: true
+    needs_pil: false
+
+  reverse:
+    inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
+    output_ext: { rule: "video_or_input" }
+    needs_ffprobe: true
+    needs_pil: false
+
+  # ── v1.2.0：多文件操作（5 种）──────────────────────────────────
+
+  merge_videos:
+    inputs: { min: 2, max: null, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: true
+    needs_pil: false
+
+  merge_audios:
+    inputs: { min: 2, max: null, kinds: ["audio"] }
+    output_ext: { rule: "param", param: "output_format", default: "mp3" }
+    needs_ffprobe: true
+    needs_pil: false
+
+  replace_audio:
+    # kinds 为集合语义；位置语义（第 0 个视频 + 第 1 个音频）由 builder 根据
+    # AI 参数的 video_index / audio_index 强校验
+    inputs: { min: 2, max: 2, kinds: ["video", "audio"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: true
+    needs_pil: false
+
+  add_image_watermark:
+    inputs: { min: 2, max: 2, kinds: ["video", "image"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: true
+    needs_pil: false
+
+  mix_audio:
+    inputs: { min: 2, max: null, kinds: ["audio"] }
+    output_ext: { rule: "param", param: "output_format", default: "mp3" }
+    needs_ffprobe: false
+    needs_pil: false

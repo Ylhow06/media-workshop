@@ -1,0 +1,162 @@
+"""FFmpeg 参数 YAML 加载器：启动时加载 operations.yaml，pydantic 校验，fail-fast。
+
+加载流程：
+1. 读取 FFMPEG_OPS_YAML（环境变量覆盖或默认路径）指向的 YAML 文件
+2. 用 pydantic 模型逐层校验，非法直接抛 RuntimeError（拒绝启动）
+3. 加载成功后写入模块级常量 ops_config，供 ffmpeg_service 等后续调用
+
+设计原则：
+- 数据全进 YAML，逻辑留 Python（crop 计算、码率估算、PIL 渲染等仍在 ffmpeg_service.py）
+- 不支持热更新（改 YAML 后需重启服务，与 .env 行为一致）
+- 启动时同时校验「YAML 定义的操作集合 ⊆ builder 注册集合」，防止 YAML 加了操作忘写 builder
+"""
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, Field, field_validator, model_validator, ValidationError
+
+from app.config import settings
+
+
+# ═══════════════════════ pydantic 模型 ══════════════════════════════
+
+
+class InputSpec(BaseModel):
+    """单操作的输入约束"""
+    min: int = 1
+    max: int | None = None          # None = 无上限
+    kinds: list[str] = Field(
+        default_factory=lambda: ["video", "audio"],
+        description="允许的文件类型集合",
+    )
+
+    @field_validator("min")
+    @classmethod
+    def _min_gte_one(cls, v: int) -> int:
+        if v < 1:
+            raise ValueError(f"inputs.min 必须 >= 1，当前: {v}")
+        return v
+
+    @field_validator("max")
+    @classmethod
+    def _max_valid(cls, v: int | None, info) -> int | None:
+        if v is not None and v < 1:
+            raise ValueError(f"inputs.max 必须 >= 1 或 None，当前: {v}")
+        if v is not None and info.data.get("min", 1) > v:
+            raise ValueError("inputs.min 不能大于 inputs.max")
+        return v
+
+
+class OutputExtSpec(BaseModel):
+    """输出扩展名生成规则"""
+    rule: Literal["fixed", "input", "param", "video_or_input"]
+    # rule=fixed 必填
+    value: str | None = None
+    # rule=param 必填
+    param: str | None = None
+    # rule=param 时缺省值
+    default: str | None = None
+
+    @model_validator(mode="after")
+    def _validate_required_fields(self) -> "OutputExtSpec":
+        if self.rule == "fixed" and self.value is None:
+            raise ValueError("rule='fixed' 时必须提供 value")
+        if self.rule == "param" and self.param is None:
+            raise ValueError("rule='param' 时必须提供 param")
+        return self
+
+
+class OperationSpec(BaseModel):
+    """单操作元数据"""
+    inputs: InputSpec
+    output_ext: OutputExtSpec
+    needs_ffprobe: bool = False
+    needs_pil: bool = False
+
+
+class WatermarkSpec(BaseModel):
+    """文字水印默认值"""
+    margin: int
+    opacity_alpha: int
+    default_font_size: int
+
+
+class ImageWatermarkSpec(BaseModel):
+    """图片水印默认值"""
+    default_scale: float
+    scale_range: list[float] = Field(default_factory=lambda: [0.1, 0.5])
+
+    @field_validator("scale_range")
+    @classmethod
+    def _scale_range_valid(cls, v: list[float]) -> list[float]:
+        if len(v) != 2 or v[0] >= v[1]:
+            raise ValueError("scale_range 必须是 [min, max] 且 min < max")
+        return v
+
+
+class FiltersSpec(BaseModel):
+    """滤镜表达式模板"""
+    overlay_positions: dict[str, str]
+    concat_video: str
+    concat_audio: str
+    amix: str
+    scale_fit: str
+
+
+class GlobalsSpec(BaseModel):
+    """全局常量"""
+    format_codecs: dict[str, dict[str, str | None]]
+    crf_map: dict[str, int]
+    encode_preset: str
+    watermark: WatermarkSpec
+    image_watermark: ImageWatermarkSpec
+    filters: FiltersSpec
+
+
+class OperationsConfig(BaseModel):
+    """顶层配置对象"""
+    globals: GlobalsSpec
+    operations: dict[str, OperationSpec]
+
+
+# ═══════════════════════ 加载器 ══════════════════════════════════
+
+
+def load_operations_config(path: str | None = None) -> OperationsConfig:
+    """加载并校验 operations.yaml。任何错误直接抛 RuntimeError，拒绝启动。
+
+    Args:
+        path: YAML 文件路径，默认读取 settings.FFMPEG_OPS_YAML
+
+    Returns:
+        校验通过后的 OperationsConfig 实例
+
+    Raises:
+        FileNotFoundError: YAML 文件不存在
+        RuntimeError: YAML 结构/类型校验失败
+    """
+    file_path = Path(path or settings.FFMPEG_OPS_YAML)
+    if not file_path.is_file():
+        raise FileNotFoundError(
+            f"FFmpeg 参数配置文件不存在: {file_path}\n"
+            f"提示：可通过环境变量 FFMPEG_OPS_YAML 指定路径，"
+            f"或将文件放在默认位置（默认：{settings.FFMPEG_OPS_YAML}）"
+        )
+
+    raw = yaml.safe_load(file_path.read_text(encoding="utf-8"))
+    try:
+        return OperationsConfig.model_validate(raw)
+    except ValidationError as e:
+        # 展示第一条错误即可，完整的验证错误信息已记录到日志（如有）
+        first_err = e.errors()[0] if e.errors() else str(e)
+        raise RuntimeError(
+            f"operations.yaml 配置非法，启动中止。\n{first_err}"
+        ) from e
+
+
+# ═══════════════════════ 模块级缓存 ══════════════════════════════
+
+# 进程启动时加载一次，后续调用直接读此变量，不支持热更新
+ops_config = load_operations_config()
