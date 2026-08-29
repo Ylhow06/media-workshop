@@ -11,15 +11,18 @@ from app.database import get_db
 from app.models.user import User
 from app.models.task import Task
 from app.models.api_key import APIKey
+from app.models.task_file import TaskFile
 from app.schemas.task import (
     TaskCreate,
     TaskDetailResponse,
+    TaskFileInfo,
     TaskListItem,
     TaskListResponse,
     TaskCreateResponse,
 )
 from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.tasks import get_arq_pool
+from app.services.ffmpeg_service import _detect_kind
 
 
 def _sanitize_ffmpeg(cmd: str | None, input_path: str | None, result_path: str | None) -> str | None:
@@ -30,7 +33,6 @@ def _sanitize_ffmpeg(cmd: str | None, input_path: str | None, result_path: str |
         cmd = cmd.replace(input_path, "input")
     if result_path:
         cmd = cmd.replace(result_path, "output")
-        # 同时脱敏水印临时 PNG 路径（PIL+overlay 方案生成）
         wm_path = result_path.replace(".mp4", "_wm.png")
         cmd = cmd.replace(wm_path, "watermark")
     return cmd
@@ -43,6 +45,25 @@ def _get_result_ext(task: Task) -> str | None:
     return os.path.splitext(task.result_path)[1].lstrip(".").lower() or None
 
 
+def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
+    """读取 task_files 记录（多文件任务）；单文件任务返回 [主文件]。"""
+    records = db.query(TaskFile).filter_by(task_id=task.task_id).order_by(TaskFile.seq).all()
+    if records:
+        return [
+            TaskFileInfo(
+                seq=r.seq,
+                original_filename=r.original_filename,
+                file_size=r.file_size,
+                kind=r.kind,
+            )
+            for r in records
+        ]
+    # 兼容：单文件任务（v1.1.3）无 task_files 记录
+    kind = _detect_kind(task.input_path) if task.input_path else "video"
+    return [TaskFileInfo(seq=0, original_filename=task.original_filename,
+                         file_size=task.file_size, kind=kind)]
+
+
 router = APIRouter(prefix="/api/tasks", tags=["任务管理"])
 
 
@@ -52,8 +73,8 @@ async def create_task(
     user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
-    """提交处理任务 — 校验 API Key → 创建任务记录 → 入队 arq"""
-    # 1. 检查是否配置了 API Key 及服务可用性（v1.1.3：支持双模型）
+    """提交处理任务 — 校验 API Key → 创建任务 + task_files → 入队 arq"""
+    # 1. 服务可用性校验（不变）
     api_key_record = db.query(APIKey).filter_by(user_id=user.id).first()
     service_mode = api_key_record.service_mode if api_key_record else None
     if service_mode is None:
@@ -61,42 +82,35 @@ async def create_task(
 
     if service_mode == "deepseek":
         if not api_key_record or not api_key_record.encrypted_key:
-            raise HTTPException(
-                status_code=400,
-                detail="请先在'我的'页面配置 API Key",
-            )
+            raise HTTPException(status_code=400, detail="请先在'我的'页面配置 API Key")
     elif service_mode == "agnes":
         if not settings.has_agnes_key:
-            raise HTTPException(
-                status_code=503,
-                detail="免费模型服务暂未开放，请联系管理员",
-            )
+            raise HTTPException(status_code=503, detail="免费模型服务暂未开放，请联系管理员")
     else:
-        raise HTTPException(
-            status_code=500,
-            detail="服务配置异常",
-        )
+        raise HTTPException(status_code=500, detail="服务配置异常")
 
-    # 2. 校验上传文件是否存在
-    test_files = [
-        f for f in os.listdir(settings.UPLOAD_DIR)
-        if f.startswith(req.file_id)
-    ]
-    if not test_files:
-        raise HTTPException(status_code=400, detail="上传文件不存在或已过期，请重新上传")
+    # 2. 解析 file_ids（v1.2.0：file_ids 优先；v1.1.3：file_id 兼容）
+    file_ids = req.file_ids if req.file_ids else ([req.file_id] if req.file_id else [])
+    if not file_ids:
+        raise HTTPException(status_code=400, detail="file_ids 不能为空")
 
-    matched_file = test_files[0]
-    input_path = os.path.join(settings.UPLOAD_DIR, matched_file)
-    file_size = os.path.getsize(input_path)
+    # 3. 校验所有上传文件存在
+    resolved: list[tuple[str, str, int]] = []  # [(input_path, original_filename, file_size)]
+    for fid in file_ids:
+        matches = [f for f in os.listdir(settings.UPLOAD_DIR) if f.startswith(fid)]
+        if not matches:
+            raise HTTPException(status_code=400, detail=f"上传文件不存在或已过期: {fid}")
+        path = os.path.join(settings.UPLOAD_DIR, matches[0])
+        resolved.append((path, matches[0], os.path.getsize(path)))
 
-    # 3. 创建任务记录
+    # 4. 创建任务记录
     task_id = uuid.uuid4().hex
     task = Task(
         user_id=user.id,
         task_id=task_id,
-        original_filename=req.original_filename or matched_file,
-        file_size=file_size,
-        input_path=input_path,
+        original_filename=req.original_filename or resolved[0][1],
+        file_size=resolved[0][2],
+        input_path=resolved[0][0],   # 主文件（seq 0），兼容现有查询
         task_description=req.description,
         status="pending",
     )
@@ -104,7 +118,20 @@ async def create_task(
     db.commit()
     db.refresh(task)
 
-    # 4. 入队 arq 异步任务
+    # 5. 写入 task_files（v1.2.0：多文件；单文件可选写，不写也兼容）
+    for seq, (path, name, size) in enumerate(resolved):
+        db.add(TaskFile(
+            task_id=task.task_id,
+            file_id=file_ids[seq],
+            input_path=path,
+            original_filename=name,
+            file_size=size,
+            seq=seq,
+            kind=_detect_kind(path),
+        ))
+    db.commit()
+
+    # 6. 入队 arq 异步任务
     pool = await get_arq_pool()
     if pool:
         await pool.enqueue_job("process_media_task", task_id)
@@ -123,32 +150,24 @@ async def list_tasks(
     """获取历史任务列表（分页 + 筛选）"""
     query = db.query(Task).filter(Task.user_id == user.id)
 
-    # 按文件类型筛选
     if file_filter == "video":
-        query = query.filter(Task.original_filename.like("%.mp4%") |
-                            Task.original_filename.like("%.avi%") |
-                            Task.original_filename.like("%.mov%") |
-                            Task.original_filename.like("%.mkv%") |
-                            Task.original_filename.like("%.flv%") |
-                            Task.original_filename.like("%.wmv%") |
-                            Task.original_filename.like("%.webm%"))
+        query = query.filter(
+            Task.original_filename.like("%.mp4%") | Task.original_filename.like("%.avi%") |
+            Task.original_filename.like("%.mov%") | Task.original_filename.like("%.mkv%") |
+            Task.original_filename.like("%.flv%") | Task.original_filename.like("%.wmv%") |
+            Task.original_filename.like("%.webm%")
+        )
     elif file_filter == "audio":
-        query = query.filter(Task.original_filename.like("%.mp3%") |
-                            Task.original_filename.like("%.wav%") |
-                            Task.original_filename.like("%.aac%") |
-                            Task.original_filename.like("%.flac%") |
-                            Task.original_filename.like("%.ogg%") |
-                            Task.original_filename.like("%.wma%") |
-                            Task.original_filename.like("%.m4a%"))
+        query = query.filter(
+            Task.original_filename.like("%.mp3%") | Task.original_filename.like("%.wav%") |
+            Task.original_filename.like("%.aac%") | Task.original_filename.like("%.flac%") |
+            Task.original_filename.like("%.ogg%") | Task.original_filename.like("%.wma%") |
+            Task.original_filename.like("%.m4a%")
+        )
 
     total = query.count()
-    tasks = cast(
-        list[Task],
-        query.order_by(Task.created_at.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-        .all(),
-    )
+    tasks = cast(list[Task], query.order_by(Task.created_at.desc())
+                 .offset((page - 1) * page_size).limit(page_size).all())
 
     items = [
         TaskListItem(
@@ -166,12 +185,7 @@ async def list_tasks(
         for t in tasks
     ]
 
-    return TaskListResponse(
-        items=items,
-        total=total,
-        page=page,
-        page_size=page_size,
-    )
+    return TaskListResponse(items=items, total=total, page=page, page_size=page_size)
 
 
 @router.get("/{task_id}")
@@ -184,8 +198,6 @@ async def get_task(
     task = cast(Task | None, db.query(Task).filter_by(task_id=task_id).first())
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-
-    # 权限校验：只能查自己的任务
     if task.user_id != user.id:
         raise HTTPException(status_code=404, detail="任务不存在")
 
@@ -196,7 +208,6 @@ async def get_task(
         except json.JSONDecodeError:
             ai_params = task.ai_params
 
-    # 脱敏 ffmpeg 命令，替换文件路径为 input/output
     display_cmd = _sanitize_ffmpeg(task.ffmpeg_command, task.input_path, task.result_path)
 
     return TaskDetailResponse(
@@ -213,6 +224,7 @@ async def get_task(
         result_expired=(task.status == "success" and task.result_path and not os.path.isfile(task.result_path)),
         created_at=task.created_at,
         completed_at=task.completed_at,
+        files=_get_task_files(db, task),   # v1.2.0 新增
     )
 
 
@@ -226,10 +238,8 @@ async def delete_task(
     task = db.query(Task).filter_by(task_id=task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
-
     if task.user_id != user.id:
         raise HTTPException(status_code=403, detail="无权删除此任务")
-
     if task.status not in ("success", "failed"):
         raise HTTPException(status_code=400, detail="任务处理中，无法删除")
 

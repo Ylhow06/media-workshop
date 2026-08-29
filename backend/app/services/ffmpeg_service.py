@@ -290,8 +290,8 @@ def _render_watermark_image(
     return int(text_w + padding * 2), int(text_h + padding * 2)
 
 
-def _build_add_watermark(input_paths: list[str], output_path: str, params: dict) -> list[str]:
-    """文字水印：PIL 渲染 PNG + ffmpeg overlay 叠加。"""
+def _build_add_watermark(input_paths: list[str], output_path: str, params: dict) -> tuple[list[str], list[str]]:
+    """文字水印：PIL 渲染 PNG + ffmpeg overlay 叠加。返回 (cmd, [wm_png_path])。"""
     text = params["text"]
     position = params.get("position", "bottom_right")
     font_size = params.get("font_size", ops_config.globals.watermark.default_font_size)
@@ -308,9 +308,12 @@ def _build_add_watermark(input_paths: list[str], output_path: str, params: dict)
         pos_expr = ops_config.globals.filters.overlay_positions["bottom_right"]
     overlay = pos_expr.format(margin=margin)
 
-    return ["ffmpeg", "-y", "-i", input_paths[0], "-i", wm_path,
-            "-filter_complex", overlay,
-            "-c:v", "libx264", "-c:a", "aac", output_path]
+    return (
+        ["ffmpeg", "-y", "-i", input_paths[0], "-i", wm_path,
+         "-filter_complex", overlay,
+         "-c:v", "libx264", "-c:a", "aac", output_path],
+        [wm_path],
+    )
 
 
 def _build_change_speed(input_paths: list[str], output_path: str, params: dict) -> list[str]:

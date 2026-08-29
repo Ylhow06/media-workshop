@@ -13,6 +13,7 @@ router = APIRouter(prefix="/api/upload", tags=["文件上传"])
 # 文件类型分类
 VIDEO_EXTENSIONS = {".mp4", ".avi", ".mov", ".mkv", ".flv", ".wmv", ".webm"}
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".aac", ".flac", ".ogg", ".wma", ".m4a"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}  # v1.2.0 新增
 
 
 class UploadResponse(BaseModel):
@@ -20,6 +21,22 @@ class UploadResponse(BaseModel):
     original_filename: str
     file_size: int
     input_path: str
+    kind: str = "video"  # v1.2.0 新增：返回文件类型，供前端展示
+
+
+# v1.2.0：按扩展名映射大小上限
+_MAX_SIZE_MB_BY_EXT: dict[str, int] = {
+    **{e: settings.MAX_VIDEO_SIZE_MB for e in VIDEO_EXTENSIONS},
+    **{e: settings.MAX_AUDIO_SIZE_MB for e in AUDIO_EXTENSIONS},
+    **{e: settings.MAX_IMAGE_SIZE_MB for e in IMAGE_EXTENSIONS},
+}
+
+# v1.2.0：按扩展名映射文件类型
+_KIND_BY_EXT: dict[str, str] = {
+    **{e: "video" for e in VIDEO_EXTENSIONS},
+    **{e: "audio" for e in AUDIO_EXTENSIONS},
+    **{e: "image" for e in IMAGE_EXTENSIONS},
+}
 
 
 @router.post("", response_model=UploadResponse)
@@ -27,27 +44,29 @@ async def upload_file(
     file: UploadFile = File(...),
     _user: User = Depends(get_current_user),
 ):
-    """上传音视频文件，校验大小后保存到 uploads 目录"""
+    """上传音视频/图片文件，校验大小后保存到 uploads 目录"""
     # 1. 校验扩展名
     _, ext = os.path.splitext(file.filename or "")
     ext = ext.lower()
 
-    if ext not in VIDEO_EXTENSIONS and ext not in AUDIO_EXTENSIONS:
+    if ext not in VIDEO_EXTENSIONS and ext not in AUDIO_EXTENSIONS and ext not in IMAGE_EXTENSIONS:
+        all_exts = sorted(VIDEO_EXTENSIONS | AUDIO_EXTENSIONS | IMAGE_EXTENSIONS)
         raise HTTPException(
             status_code=400,
-            detail=f"不支持的文件格式: {ext}，支持的格式: {', '.join(sorted(VIDEO_EXTENSIONS | AUDIO_EXTENSIONS))}",
+            detail=f"不支持的文件格式: {ext}，支持的格式: {', '.join(all_exts)}",
         )
 
     # 2. 读取文件内容并校验大小
     content = await file.read()
     file_size = len(content)
-    max_size = settings.MAX_VIDEO_SIZE_MB if ext in VIDEO_EXTENSIONS else settings.MAX_AUDIO_SIZE_MB
-    max_bytes = max_size * 1024 * 1024
+    max_mb = _MAX_SIZE_MB_BY_EXT.get(ext, 0)
+    max_bytes = max_mb * 1024 * 1024
 
     if file_size > max_bytes:
+        kind_label = "视频" if ext in VIDEO_EXTENSIONS else ("音频" if ext in AUDIO_EXTENSIONS else "图片")
         raise HTTPException(
             status_code=413,
-            detail=f"文件大小超过限制（{'视频' if ext in VIDEO_EXTENSIONS else '音频'}≤{max_size}MB）",
+            detail=f"文件大小超过限制（{kind_label}≤{max_mb}MB）",
         )
 
     # 3. 保存文件
@@ -64,4 +83,5 @@ async def upload_file(
         original_filename=file.filename or safe_filename,
         file_size=file_size,
         input_path=input_path,
+        kind=_KIND_BY_EXT.get(ext, "video"),
     )

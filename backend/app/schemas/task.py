@@ -3,10 +3,19 @@ from datetime import datetime
 
 
 class TaskCreate(BaseModel):
-    """提交处理任务请求"""
-    file_id: str
+    """提交处理任务请求（v1.2.0：file_ids 数组，兼容单 file_id）"""
+    file_id: str | None = None          # v1.1.3 兼容，单文件时可用
+    file_ids: list[str] | None = None   # v1.2.0 新增，多文件
     description: str
     original_filename: str = ""
+
+
+class TaskFileInfo(BaseModel):
+    """任务输入文件信息（v1.2.0 新增）"""
+    seq: int
+    original_filename: str
+    file_size: int
+    kind: str
 
 
 class TaskStatusResponse(BaseModel):
@@ -32,6 +41,7 @@ class TaskDetailResponse(BaseModel):
     result_expired: bool = False
     created_at: datetime | None = None
     completed_at: datetime | None = None
+    files: list[TaskFileInfo] | None = None   # v1.2.0 新增：输入文件列表
 
 
 class TaskListItem(BaseModel):

@@ -36,6 +36,9 @@ from app.database import Base, get_db
 from app.main import app
 from app.models.user import User
 from app.models.api_key import APIKey
+from app.models.task import Task
+from app.models.agreement import Agreement
+from app.models.task_file import TaskFile  # v1.2.0：确保 Base.metadata 包含 task_files 表
 from app.services.auth_service import create_token
 
 # 创建测试引擎（SQLite 内存数据库，单连接保持表存活）
@@ -63,6 +66,12 @@ app.dependency_overrides[get_db] = override_get_db  # type: ignore[attr-defined]
 @pytest.fixture(autouse=True)
 def setup_db():
     """每个测试前重建表"""
+    # 确保所有模型都已注册到 Base.metadata（防止 app.main 导入导致 Base 实例不一致）
+    from app.models.user import User        # noqa: F401
+    from app.models.api_key import APIKey   # noqa: F401
+    from app.models.task import Task        # noqa: F401
+    from app.models.agreement import Agreement  # noqa: F401
+    from app.models.task_file import TaskFile  # noqa: F401
     Base.metadata.create_all(bind=test_engine)
     yield
     Base.metadata.drop_all(bind=test_engine)
