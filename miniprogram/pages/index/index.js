@@ -18,8 +18,16 @@ Page({
     resultInfo: '',
     resultExt: '',
     errorMessage: '',
-    tags: ['转成MP3', '合并视频', '换背景音乐', '裁剪前30秒', '拼接音频', '加图片水印', '慢放', '混音', '旋转90°', '压缩视频'],
-    pollTimer: null
+    tags: ['转成MP3', '合并视频', '换背景音乐', '裁剪前30秒', '拼接音频', '加配音', '去掉原声', '加图片水印', '慢放', '混音', '旋转90°', '压缩视频'],
+    pollTimer: null,
+    audioCtx: null,
+    // v1.2.1 内联音频播放器状态
+    audioExpandedId: null,    // 当前展开播放器的文件 id（null = 未展开）
+    audioPaused: false,       // 是否暂停
+    audioCurrentTime: 0,      // 当前播放位置（秒）
+    audioDuration: 0,         // 总时长（秒），元数据加载后才有值
+    audioCurrentText: '00:00',
+    audioDurationText: '00:00'
   },
 
   chooseFile() {
@@ -91,6 +99,7 @@ Page({
 
   removeFile(e) {
     const id = e.currentTarget.dataset.id;
+    if (id === this.data.audioExpandedId) this.stopAudio();   // 删除正在播放的文件则停止
     const files = this.data.files.filter(f => f.id !== id);
     this.setData({ files });
     this.checkCanSubmit();
@@ -105,6 +114,146 @@ Page({
     const files = [...this.data.files];
     [files[index], files[target]] = [files[target], files[index]];
     this.setData({ files });  // 合并/拼接顺序 = 数组顺序
+  },
+
+  // ── v1.2.1 新增：点击文件预览（图片/视频/音频）────────────────
+  previewFileItem(e) {
+    const id = e.currentTarget.dataset.id;
+    const file = this.data.files.find(f => f.id === id);
+    if (!file) return;
+    if (file.kind === 'image') {
+      const urls = this.data.files.filter(f => f.kind === 'image').map(f => f.path);
+      wx.previewImage({ current: file.path, urls });
+    } else if (file.kind === 'video') {
+      wx.previewMedia({
+        sources: this.data.files
+          .filter(f => f.kind === 'video')
+          .map(f => ({ url: f.path, type: 'video' })),
+        current: file.path,
+        fail: () => wx.showToast({ title: '预览失败', icon: 'none' })
+      });
+    } else {
+      this.openAudioPlayer(file);
+    }
+  },
+
+  // ── v1.2.1：内联音频播放器（支持进度跳转 / 暂停 / 停止）────────
+
+  /** 打开某音频文件的内联播放器并播放；再次点击同一文件则切换播放/暂停 */
+  openAudioPlayer(file) {
+    if (this.data.audioExpandedId === file.id && this.audioCtx) {
+      this.toggleAudioPlay();
+      return;
+    }
+    this.stopAudio();                                   // 停掉上一个并收起面板
+    const ctx = wx.createInnerAudioContext();
+    this.audioCtx = ctx;
+    ctx.src = file.path;
+    this.setData({
+      audioExpandedId: file.id,
+      audioPaused: false,
+      audioCurrentTime: 0,
+      audioDuration: 0,
+      audioCurrentText: '00:00',
+      audioDurationText: '00:00'
+    });
+
+    ctx.onCanplay(() => {
+      if (ctx.duration > 0) this.updateAudioTime(ctx.currentTime, ctx.duration);
+    });
+    ctx.onTimeUpdate(() => {
+      // 拖动进度条时以滑块值为准，避免被 onTimeUpdate 覆盖
+      if (this._audioSeeking) return;
+      this.updateAudioTime(ctx.currentTime || 0, ctx.duration || this.data.audioDuration);
+    });
+    ctx.onEnded(() => {
+      this._audioSeeking = false;
+      this.setData({ audioCurrentTime: 0, audioPaused: true, audioCurrentText: '00:00' });
+    });
+    ctx.onError(() => {
+      this.stopAudio();
+      wx.showToast({ title: '音频播放失败', icon: 'none' });
+    });
+    ctx.play();
+  },
+
+  /** 播放/暂停切换 */
+  toggleAudioPlay() {
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    this._audioSeeking = false;
+    if (this.data.audioPaused) {
+      // 播完再按播放 → 从头重播
+      if (this.data.audioDuration > 0 &&
+          this.data.audioCurrentTime >= this.data.audioDuration - 0.5) {
+        ctx.seek(0);
+      }
+      ctx.play();
+      this.setData({ audioPaused: false });
+    } else {
+      ctx.pause();
+      this.setData({ audioPaused: true });
+    }
+  },
+
+  /** 停止播放并收起播放器面板 */
+  stopAudioPlay() {
+    if (this.audioCtx) { try { this.audioCtx.stop(); } catch (e) { /* ignore */ } }
+    this.stopAudio();
+  },
+
+  /** 拖动进度条过程中（实时预览位置，不真正 seek） */
+  onAudioSeeking(e) {
+    this._audioSeeking = true;
+    const t = Math.max(0, Number(e.detail.value) || 0);
+    this.setData({ audioCurrentTime: t, audioCurrentText: this.formatTime(t) });
+  },
+
+  /** 松开进度条 → 真正跳转到该位置 */
+  onAudioSeek(e) {
+    this._audioSeeking = false;
+    const ctx = this.audioCtx;
+    if (!ctx) return;
+    const t = Math.max(0, Number(e.detail.value) || 0);
+    try { ctx.seek(t); } catch (err) { /* ignore */ }
+    this.updateAudioTime(t, this.data.audioDuration);
+  },
+
+  /** 更新播放进度显示（秒数 + 格式化文本） */
+  updateAudioTime(current, duration) {
+    this.setData({
+      audioCurrentTime: current,
+      audioDuration: duration || 0,
+      audioCurrentText: this.formatTime(current),
+      audioDurationText: this.formatTime(duration)
+    });
+  },
+
+  /** mm:ss 格式化 */
+  formatTime(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return (m < 10 ? '0' + m : '' + m) + ':' + (r < 10 ? '0' + r : '' + r);
+  },
+
+  /** 停止并释放音频播放器（含收起面板；切换文件/删除/提交/离开页面时调用） */
+  stopAudio() {
+    if (this.audioCtx) {
+      try { this.audioCtx.destroy(); } catch (e) { /* 忽略销毁异常 */ }
+      this.audioCtx = null;
+    }
+    this._audioSeeking = false;
+    if (this.data.audioExpandedId !== null) {
+      this.setData({
+        audioExpandedId: null,
+        audioPaused: false,
+        audioCurrentTime: 0,
+        audioDuration: 0,
+        audioCurrentText: '00:00',
+        audioDurationText: '00:00'
+      });
+    }
   },
 
   onInputChange(e) {
@@ -122,6 +271,7 @@ Page({
   },
 
   async submitTask() {
+    this.stopAudio();                                     // 提交前停止试听
     this.setData({ processing: true, status: 'pending' });
     const uploadedIds = [];   // 本次已成功上传的 file_id
     let taskCreated = false;
@@ -249,7 +399,12 @@ Page({
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   },
 
+  onHide() {
+    this.stopAudio();       // 切到其他页/后台时停止试听，避免声音残留
+  },
+
   onUnload() {
     if (this.pollTimer) clearInterval(this.pollTimer);
+    this.stopAudio();
   }
 });

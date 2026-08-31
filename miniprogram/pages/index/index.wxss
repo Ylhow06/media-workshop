@@ -62,6 +62,10 @@
   overflow: hidden;
 }
 
+.file-item-wrap {
+  position: relative;
+}
+
 .file-item {
   display: flex;
   align-items: center;
@@ -69,8 +73,61 @@
   border-bottom: 1rpx solid var(--border-light);
 }
 
-.file-item:last-child {
+/* v1.2.1：点击预览反馈 */
+.file-item-hover {
+  background: var(--bg-hover, #F5F6F8);
+}
+
+.file-item-wrap:last-child .file-item {
   border-bottom: none;
+}
+
+/* v1.2.1：音频内联播放器 */
+.audio-player {
+  padding: 4rpx 20rpx 20rpx;
+  background: var(--bg-hover, #F5F6F8);
+  border-bottom: 1rpx solid var(--border-light);
+}
+
+.file-item-wrap:last-child .audio-player {
+  border-bottom: none;
+}
+
+.audio-slider {
+  margin: 4rpx 0 0;
+}
+
+.audio-player-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4rpx;
+}
+
+.audio-time {
+  font-size: 22rpx;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.audio-player-btns {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.audio-btn {
+  padding: 6rpx 24rpx;
+  border-radius: 24rpx;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  font-size: 24rpx;
+  line-height: 1.6;
+}
+
+.audio-btn-stop {
+  background: var(--error-light, #FDECEC);
+  color: var(--error-color);
 }
 
 .file-kind-icon {
@@ -96,11 +153,23 @@
   white-space: nowrap;
 }
 
+/* v1.2.1：大小 + "点击查看" 提示同行展示 */
+.file-meta {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 4rpx;
+}
+
 .file-size {
-  display: block;
   font-size: 22rpx;
   color: var(--text-secondary);
-  margin-top: 4rpx;
+}
+
+.file-preview-hint {
+  font-size: 20rpx;
+  color: var(--primary-color);
+  opacity: 0.85;
 }
 
 .file-actions {

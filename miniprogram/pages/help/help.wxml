@@ -104,6 +104,17 @@
         <text class="op-desc">将多个音频混合为一路，音量自动均衡</text>
         <text class="op-example">"把这两首歌混在一起"、"混音"</text>
       </view>
+      <!-- v1.2.1 新增 -->
+      <view class="op-item">
+        <text class="op-name">添加配音</text>
+        <text class="op-desc">给视频加配音/背景音并与原声混音（保留原声）；视频无音轨时直接添加</text>
+        <text class="op-example">"给视频加配音并保留原声"、"加一段背景音乐"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">去除原声</text>
+        <text class="op-desc">删除视频的原生音轨，输出无声视频（画面保持原画质）</text>
+        <text class="op-example">"去掉视频原声"、"把视频声音删掉"</text>
+      </view>
     </view>
   </view>
 

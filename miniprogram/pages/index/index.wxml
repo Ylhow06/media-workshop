@@ -8,22 +8,50 @@
       <text wx:else class="upload-hint">点击继续添加文件（当前 {{files.length}} 个，最多9个）</text>
     </view>
 
-    <!-- 文件列表 -->
+    <!-- 文件列表（v1.2.1：点击文件名区域可预览文件；音频内联播放器） -->
     <view class="file-list" wx:if="{{files.length > 0}}">
-      <view class="file-item" wx:for="{{files}}" wx:key="id">
-        <view class="file-kind-icon">
-          <text wx:if="{{item.kind === 'video'}}">🎬</text>
-          <text wx:elif="{{item.kind === 'audio'}}">🎵</text>
-          <text wx:elif="{{item.kind === 'image'}}">🖼️</text>
+      <view class="file-item-wrap" wx:for="{{files}}" wx:key="id">
+        <view class="file-item" hover-class="file-item-hover">
+          <view class="file-kind-icon" bindtap="previewFileItem" data-id="{{item.id}}">
+            <text wx:if="{{item.kind === 'video'}}">🎬</text>
+            <text wx:elif="{{item.kind === 'audio'}}">🎵</text>
+            <text wx:elif="{{item.kind === 'image'}}">🖼️</text>
+          </view>
+          <view class="file-info" bindtap="previewFileItem" data-id="{{item.id}}">
+            <text class="file-name">{{item.name}}</text>
+            <view class="file-meta">
+              <text class="file-size">{{formatSize(item.size)}}</text>
+            </view>
+          </view>
+          <view class="file-actions">
+            <text class="move-btn" catchtap="moveFile" data-id="{{item.id}}" data-dir="-1">↑</text>
+            <text class="move-btn" catchtap="moveFile" data-id="{{item.id}}" data-dir="1">↓</text>
+            <text class="remove-btn" catchtap="removeFile" data-id="{{item.id}}">✕</text>
+          </view>
         </view>
-        <view class="file-info">
-          <text class="file-name">{{item.name}}</text>
-          <text class="file-size">{{formatSize(item.size)}}</text>
-        </view>
-        <view class="file-actions">
-          <text class="move-btn" catchtap="moveFile" data-id="{{item.id}}" data-dir="-1">↑</text>
-          <text class="move-btn" catchtap="moveFile" data-id="{{item.id}}" data-dir="1">↓</text>
-          <text class="remove-btn" catchtap="removeFile" data-id="{{item.id}}">✕</text>
+
+        <!-- v1.2.1：音频内联播放器（支持进度拖动跳转 / 暂停 / 停止） -->
+        <view class="audio-player" wx:if="{{item.id === audioExpandedId}}">
+          <slider
+            class="audio-slider"
+            min="0"
+            max="{{audioDuration > 0 ? audioDuration : 1}}"
+            value="{{audioCurrentTime}}"
+            step="1"
+            disabled="{{!audioDuration}}"
+            activeColor="#4F8EF7"
+            block-size="16"
+            backgroundColor="#E4E7ED"
+            bindchanging="onAudioSeeking"
+            bindchange="onAudioSeek"
+          />
+          <view class="audio-player-bar">
+            <text class="audio-time">{{audioCurrentText}} / {{audioDurationText}}</text>
+            <view class="audio-player-btns">
+              <text class="audio-btn" catchtap="toggleAudioPlay">{{audioPaused ? '播放' : '暂停'}}</text>
+              <text class="audio-btn audio-btn-stop" catchtap="stopAudioPlay">停止</text>
+            </view>
+          </view>
         </view>
       </view>
     </view>
@@ -33,7 +61,7 @@
   <view class="input-card">
     <textarea
       class="task-input"
-      placeholder="描述你想做的处理，例如：转MP3 / 合并视频 / 换背景音乐 / 加水印 / 混音 / 裁剪 / 压缩"
+      placeholder="描述你想做的处理，例如：转MP3 / 合并视频 / 换背景音乐 / 加配音 / 去掉原声 / 加水印 / 混音 / 裁剪 / 压缩"
       value="{{description}}"
       bindinput="onInputChange"
       auto-height
