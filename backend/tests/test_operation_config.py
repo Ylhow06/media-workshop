@@ -43,7 +43,7 @@ class TestLoadSuccess:
 
     def test_operations_count_matches_spec(self):
         from app.services.operation_config import ops_config
-        assert len(ops_config.operations) == 18   # 11 单文件 + 5 多文件 + 2 v1.2.1
+        assert len(ops_config.operations) == 22   # 11 单文件 + 5 多文件 + 2 v1.2.1 + 4 v1.2.2
 
     def test_globals_fields(self):
         from app.services.operation_config import ops_config
@@ -58,6 +58,16 @@ class TestLoadSuccess:
         assert "{n}" in g.filters.concat_video
         assert "{n}" in g.filters.amix
         assert "{w}" in g.filters.scale_fit
+
+    def test_v122_globals_fields(self):
+        from app.services.operation_config import ops_config
+        g = ops_config.globals
+        assert "medium" in g.enhance_strength
+        assert g.enhance_strength["medium"].blur_radius == 4
+        assert g.denoise_audio.nf == -25
+        assert g.denoise_video.filter.startswith("hqdn3d")
+        assert "{blur_radius}" in g.filters.enhance
+        assert "{sr}" in g.filters.pitch_shift
 
     def test_format_codecs_populated(self):
         from app.services.operation_config import ops_config
@@ -214,7 +224,7 @@ class TestIntegration:
         names = list(ops_config.operations.keys())
         assert "merge_videos" in names
         assert "convert_format" in names
-        assert len(names) == 18
+        assert len(names) == 22
 
         # 读取单个操作的元数据
         spec = ops_config.operations["merge_videos"]

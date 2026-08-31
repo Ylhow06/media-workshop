@@ -56,6 +56,20 @@ globals:
     amix: "amix=inputs={n}:normalize=1"
     # 缩放到固定尺寸并保持宽高比（letterbox 填充）
     scale_fit: "scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    # v1.2.2 图像增强滤镜链模板（{blur_radius}/{blend_opacity}/{unsharp_amount}/{brightness}/{saturation} 由 Python 替换）
+    enhance: "[0:v]split[orig][b];[b]boxblur=luma_radius={blur_radius}:chroma_radius={blur_radius}:luma_power=1[blur];[orig][blur]blend=all_mode=softlight:all_opacity={blend_opacity}[soft];[soft]unsharp=5:5:{unsharp_amount}:5:5:0[sharp];[sharp]eq=brightness={brightness}:saturation={saturation}[v]"
+    # v1.2.2 音高变换模板（{sr}/{ratio}/{tempo} 由 Python 替换；ratio=2^(s/12)，tempo=2^(-s/12)）
+    pitch_shift: "asetrate={sr}*{ratio},aresample={sr},atempo={tempo}"
+
+  # ── v1.2.2 新增：图像增强强度档位 ──
+  enhance_strength:
+    subtle: { blur_radius: 2, blend_opacity: 0.25, unsharp_amount: 0.3, brightness: 0.02, saturation: 1.03 }
+    medium: { blur_radius: 4, blend_opacity: 0.40, unsharp_amount: 0.5, brightness: 0.04, saturation: 1.06 }
+    strong: { blur_radius: 6, blend_opacity: 0.55, unsharp_amount: 0.8, brightness: 0.06, saturation: 1.10 }
+
+  # ── v1.2.2 新增：降噪默认参数 ──
+  denoise_audio: { nf: -25 }        # afftdn 噪声下限（dB）
+  denoise_video: { filter: "hqdn3d=4:3:6:4.5" }   # 时域+空域降噪（快）；nlmeans 质量高但极慢，不默认
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -180,4 +194,34 @@ operations:
     inputs: { min: 1, max: 1, kinds: ["video"] }
     output_ext: { rule: "fixed", value: "mp4" }
     needs_ffprobe: false
+    needs_pil: false
+
+  # ── v1.2.2：新增操作（4 种）──────────────────────────────────
+
+  enhance:
+    # 视频图像增强：皮肤柔化 + 细节锐化 + 肤色提亮（不含人脸形变）
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  denoise_audio:
+    # 音频降噪（去底噪/环境噪音）：可作用于音频文件或视频的音轨（视频画面 -c:v copy 不重编码）
+    inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
+    output_ext: { rule: "input" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  denoise_video:
+    # 视频画面降噪（去噪点）
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: false
+    needs_pil: false
+
+  pitch_shift:
+    # 音高变换（变调不变速）；支持视频（变音轨）与音频；需 ffprobe 取采样率
+    inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
+    output_ext: { rule: "input" }
+    needs_ffprobe: true
     needs_pil: false

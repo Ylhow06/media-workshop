@@ -103,6 +103,28 @@ class FiltersSpec(BaseModel):
     concat_audio: str
     amix: str
     scale_fit: str
+    # v1.2.2 新增
+    enhance: str
+    pitch_shift: str
+
+
+class EnhanceStrengthSpec(BaseModel):
+    """图像增强单档参数"""
+    blur_radius: int
+    blend_opacity: float
+    unsharp_amount: float
+    brightness: float
+    saturation: float
+
+
+class DenoiseAudioSpec(BaseModel):
+    """音频降噪默认参数"""
+    nf: float
+
+
+class DenoiseVideoSpec(BaseModel):
+    """视频降噪默认参数"""
+    filter: str
 
 
 class GlobalsSpec(BaseModel):
@@ -113,6 +135,16 @@ class GlobalsSpec(BaseModel):
     watermark: WatermarkSpec
     image_watermark: ImageWatermarkSpec
     filters: FiltersSpec
+    # v1.2.2 新增
+    enhance_strength: dict[str, EnhanceStrengthSpec]
+    denoise_audio: DenoiseAudioSpec
+    denoise_video: DenoiseVideoSpec
+
+    @model_validator(mode="after")
+    def _require_medium_enhance(self) -> "GlobalsSpec":
+        if "medium" not in self.enhance_strength:
+            raise ValueError("enhance_strength 必须包含 medium 档位")
+        return self
 
 
 class OperationsConfig(BaseModel):

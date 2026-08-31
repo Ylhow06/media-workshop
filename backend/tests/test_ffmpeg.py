@@ -725,6 +725,154 @@ class TestRemoveAudio:
             )
 
 
+# ═══════════════════════ v1.2.2 新增：图像增强 / 降噪 / 音高变换 ═════════════
+
+class TestEnhance:
+    TASK_ID = "en123def456"
+
+    @pytest.mark.asyncio
+    async def test_enhance_default_medium(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out, temp_files = await build_ffmpeg_command(
+            [test_input], result_dir, self.TASK_ID, "enhance", {},
+        )
+        cmd_str = " ".join(cmd)
+        assert "split" in cmd_str and "boxblur" in cmd_str
+        assert "blend" in cmd_str and "unsharp" in cmd_str and "eq" in cmd_str
+        assert "-map [v]" in cmd_str and "0:a?" in cmd_str
+        assert "libx264" in cmd_str and "aac" in cmd_str
+        assert out.endswith(".mp4")
+        assert temp_files == []
+
+    @pytest.mark.asyncio
+    async def test_enhance_strong_strength(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out, _ = await build_ffmpeg_command(
+            [test_input], result_dir, self.TASK_ID, "enhance", {"strength": "strong"},
+        )
+        cmd_str = " ".join(cmd)
+        assert "luma_radius=6" in cmd_str        # strong 档 blur_radius
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_enhance_invalid_strength_fallback(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out, _ = await build_ffmpeg_command(
+            [test_input], result_dir, self.TASK_ID, "enhance", {"strength": "bogus"},
+        )
+        cmd_str = " ".join(cmd)
+        assert "luma_radius=4" in cmd_str        # 非法档位回退 medium
+
+
+class TestDenoiseAudio:
+    TASK_ID = "da123def456"
+
+    @pytest.mark.asyncio
+    async def test_denoise_audio(self, ffmpeg_dirs):
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        mp3 = os.path.join(upload_dir, "noisy.mp3")
+        with open(mp3, "wb") as f:
+            f.write(b"\x00" * 100)
+        cmd, out, temp_files = await build_ffmpeg_command(
+            [mp3], result_dir, self.TASK_ID, "denoise_audio", {},
+        )
+        cmd_str = " ".join(cmd)
+        assert "afftdn=nf=-25" in cmd_str
+        assert out.endswith(".mp3")              # 输出格式跟随输入
+        assert "libmp3lame" in cmd_str
+        assert temp_files == []
+
+    @pytest.mark.asyncio
+    async def test_denoise_audio_in_video(self, ffmpeg_dirs):
+        """视频音轨降噪：-af afftdn + -c:v copy，画面不重编码"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out, temp_files = await build_ffmpeg_command(
+            [test_input], result_dir, self.TASK_ID, "denoise_audio", {},
+        )
+        cmd_str = " ".join(cmd)
+        assert "afftdn=nf=-25" in cmd_str
+        assert "-c:v" in cmd and "copy" in cmd
+        assert "aac" in cmd_str                   # mp4 音频编码器
+        assert out.endswith(".mp4")
+        assert temp_files == []
+
+
+class TestDenoiseVideo:
+    TASK_ID = "dv123def456"
+
+    @pytest.mark.asyncio
+    async def test_denoise_video(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out, temp_files = await build_ffmpeg_command(
+            [test_input], result_dir, self.TASK_ID, "denoise_video", {},
+        )
+        cmd_str = " ".join(cmd)
+        assert "hqdn3d" in cmd_str
+        assert "libx264" in cmd_str
+        assert out.endswith(".mp4")
+        assert temp_files == []
+
+
+class TestPitchShift:
+    TASK_ID = "ps123def456"
+
+    @pytest.mark.asyncio
+    async def test_pitch_shift_up_octave(self, ffmpeg_dirs):
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        mp3 = os.path.join(upload_dir, "voice.mp3")
+        with open(mp3, "wb") as f:
+            f.write(b"\x00" * 100)
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"sample_rate": "44100"}
+            cmd, out, temp_files = await build_ffmpeg_command(
+                [mp3], result_dir, self.TASK_ID, "pitch_shift", {"semitones": 12},
+            )
+        cmd_str = " ".join(cmd)
+        assert "asetrate=44100*2.0" in cmd_str
+        assert "aresample=44100" in cmd_str
+        assert "atempo=0.5" in cmd_str
+        assert out.endswith(".mp3")
+        assert temp_files == []
+
+    @pytest.mark.asyncio
+    async def test_pitch_shift_down_octave(self, ffmpeg_dirs):
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        mp3 = os.path.join(upload_dir, "voice.mp3")
+        with open(mp3, "wb") as f:
+            f.write(b"\x00" * 100)
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"sample_rate": "44100"}
+            cmd, out, _ = await build_ffmpeg_command(
+                [mp3], result_dir, self.TASK_ID, "pitch_shift", {"semitones": -12},
+            )
+        cmd_str = " ".join(cmd)
+        assert "asetrate=44100*0.5" in cmd_str
+        assert "atempo=2.0" in cmd_str
+
+    @pytest.mark.asyncio
+    async def test_pitch_shift_video_copies_video_stream(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"sample_rate": "48000"}
+            cmd, out, _ = await build_ffmpeg_command(
+                [test_input], result_dir, self.TASK_ID, "pitch_shift", {"semitones": 7},
+            )
+        cmd_str = " ".join(cmd)
+        assert "-c:v" in cmd and "copy" in cmd
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_pitch_shift_out_of_range(self, ffmpeg_dirs):
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        mp3 = os.path.join(upload_dir, "voice.mp3")
+        with open(mp3, "wb") as f:
+            f.write(b"\x00" * 100)
+        with pytest.raises(ValueError, match="semitones"):
+            await build_ffmpeg_command(
+                [mp3], result_dir, self.TASK_ID, "pitch_shift", {"semitones": 13},
+            )
+
+
 # ═══════════════════════ 路径白名单校验 ════════════════════════════════
 
 class TestPathValidation:
@@ -935,9 +1083,9 @@ class TestStartupConsistency:
         extra = builder_ops - yaml_ops
         assert not extra, f"有 builder 但未在 YAML 注册: {sorted(extra)}"
 
-    def test_all_18_operations_registered(self):
+    def test_all_22_operations_registered(self):
         from app.services.ffmpeg_service import _OPERATION_BUILDERS
-        assert len(_OPERATION_BUILDERS) == 18
+        assert len(_OPERATION_BUILDERS) == 22
         expected = {
             "convert_format", "trim", "adjust_resolution", "extract_audio",
             "add_watermark", "change_speed", "rotate", "adjust_volume",
@@ -945,5 +1093,6 @@ class TestStartupConsistency:
             "merge_videos", "merge_audios", "replace_audio",
             "add_image_watermark", "mix_audio",
             "add_audio_track", "remove_audio",
+            "enhance", "denoise_audio", "denoise_video", "pitch_shift",
         }
         assert set(_OPERATION_BUILDERS.keys()) == expected

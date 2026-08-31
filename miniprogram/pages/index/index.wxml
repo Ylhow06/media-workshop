@@ -61,14 +61,15 @@
   <view class="input-card">
     <textarea
       class="task-input"
-      placeholder="描述你想做的处理，例如：转MP3 / 合并视频 / 换背景音乐 / 加配音 / 去掉原声 / 加水印 / 混音 / 裁剪 / 压缩"
+      placeholder="在这里描述你想做的处理。"
       value="{{description}}"
       bindinput="onInputChange"
       auto-height
       maxlength="200"
     />
     <scroll-view class="tags-scroll" scroll-x wx:if="{{!inputFocused}}">
-      <view class="tag hover-scale" wx:for="{{tags}}" wx:key="*this" bindtap="selectTag" data-tag="{{item}}">{{item}}</view>
+      <view class="tag hover-scale" wx:for="{{featuredTags}}" wx:key="*this" bindtap="selectTag" data-tag="{{item}}">{{item}}</view>
+      <view class="tag tag-more" bindtap="openTagPanel">更多</view>
     </scroll-view>
   </view>
 
@@ -122,6 +123,24 @@
       <text class="feature-icon">🔒</text>
       <text class="feature-title">安全可靠</text>
       <text class="feature-desc">文件处理后自动清理，保护隐私</text>
+    </view>
+  </view>
+
+  <!-- v1.2.2：全部操作分类面板 -->
+  <view class="tag-panel-mask" wx:if="{{showTagPanel}}" bindtap="closeTagPanel">
+    <view class="tag-panel" catchtap="">
+      <view class="tag-panel-header">
+        <text class="tag-panel-title">全部操作</text>
+        <text class="tag-panel-close" bindtap="closeTagPanel">✕</text>
+      </view>
+      <scroll-view class="tag-panel-body" scroll-y>
+        <view class="tag-group" wx:for="{{tagGroups}}" wx:key="name" wx:for-item="group">
+          <text class="tag-group-name">{{group.name}}</text>
+          <view class="tag-group-tags">
+            <view class="tag" wx:for="{{group.tags}}" wx:key="*this" wx:for-item="t" bindtap="selectTag" data-tag="{{t}}">{{t}}</view>
+          </view>
+        </view>
+      </scroll-view>
     </view>
   </view>
 </view>

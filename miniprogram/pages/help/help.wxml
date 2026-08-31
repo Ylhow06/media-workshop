@@ -115,6 +115,27 @@
         <text class="op-desc">删除视频的原生音轨，输出无声视频（画面保持原画质）</text>
         <text class="op-example">"去掉视频原声"、"把视频声音删掉"</text>
       </view>
+      <!-- v1.2.2 新增 -->
+      <view class="op-item">
+        <text class="op-name">视频增强</text>
+        <text class="op-desc">皮肤柔化、细节锐化、肤色提亮（不含瘦脸/大眼）</text>
+        <text class="op-example">"把视频美化一下"、"视频增强"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">音频降噪</text>
+        <text class="op-desc">去除音频（或视频音轨）中的底噪/环境噪音</text>
+        <text class="op-example">"去除录音底噪"、"给视频里的声音降噪"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">画面降噪</text>
+        <text class="op-desc">去除视频画面中的噪点</text>
+        <text class="op-example">"视频画面降噪"、"去噪点"</text>
+      </view>
+      <view class="op-item">
+        <text class="op-name">音高变换</text>
+        <text class="op-desc">变调不变速，仅改变音高（非音色）</text>
+        <text class="op-example">"音调升高一个八度"、"变调"</text>
+      </view>
     </view>
   </view>
 

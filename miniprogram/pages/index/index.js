@@ -18,7 +18,10 @@ Page({
     resultInfo: '',
     resultExt: '',
     errorMessage: '',
-    tags: ['转成MP3', '合并视频', '换背景音乐', '裁剪前30秒', '拼接音频', '加配音', '去掉原声', '加图片水印', '慢放', '混音', '旋转90°', '压缩视频'],
+    // v1.2.2：首页示例标签（精选 + 分类分组，来自 constants）
+    featuredTags: constants.FEATURED_TAGS,
+    tagGroups: constants.TAG_GROUPS,
+    showTagPanel: false,
     pollTimer: null,
     audioCtx: null,
     // v1.2.1 内联音频播放器状态
@@ -262,8 +265,20 @@ Page({
   },
 
   selectTag(e) {
-    this.setData({ description: e.currentTarget.dataset.tag || e.target.dataset.tag });
+    this.setData({
+      description: e.currentTarget.dataset.tag || e.target.dataset.tag,
+      showTagPanel: false,
+    });
     this.checkCanSubmit();
+  },
+
+  // ── v1.2.2 标签分类面板 ──
+  openTagPanel() {
+    this.setData({ showTagPanel: true });
+  },
+
+  closeTagPanel() {
+    this.setData({ showTagPanel: false });
   },
 
   checkCanSubmit() {

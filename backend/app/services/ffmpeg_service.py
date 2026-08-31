@@ -660,6 +660,80 @@ def _build_remove_audio(input_paths: list[str], output_path: str, _params: dict)
     ]
 
 
+# ── v1.2.2 新增：图像增强 / 降噪 / 音高变换 ──
+
+def _build_enhance(input_paths: list[str], output_path: str, params: dict) -> list[str]:
+    """视频图像增强：boxblur 柔化 + unsharp 锐化 + eq 提亮（轻美颜近似，不含人脸形变）。"""
+    strength = params.get("strength", "medium")
+    spec = ops_config.globals.enhance_strength.get(
+        strength, ops_config.globals.enhance_strength["medium"]
+    )
+    fc = ops_config.globals.filters.enhance.format(
+        blur_radius=spec.blur_radius,
+        blend_opacity=spec.blend_opacity,
+        unsharp_amount=spec.unsharp_amount,
+        brightness=spec.brightness,
+        saturation=spec.saturation,
+    )
+    return [
+        "ffmpeg", "-y", "-i", input_paths[0],
+        "-filter_complex", fc,
+        "-map", "[v]", "-map", "0:a?",
+        "-c:v", "libx264", "-c:a", "aac",
+        "-preset", ops_config.globals.encode_preset,
+        output_path,
+    ]
+
+
+def _build_denoise_audio(input_paths: list[str], output_path: str, _params: dict) -> list[str]:
+    """音频降噪：afftdn FFT 频谱降噪。支持音频文件与视频（仅处理音轨，画面 -c:v copy）。"""
+    nf = ops_config.globals.denoise_audio.nf
+    is_video = detect_kind(input_paths[0]) == "video"
+    ext = _get_extension(output_path)
+    acodec = ops_config.globals.format_codecs.get(ext, {}).get("audio")
+    cmd = ["ffmpeg", "-y", "-i", input_paths[0], "-af", f"afftdn=nf={nf}"]
+    if is_video:
+        cmd += ["-c:v", "copy"]   # 视频：仅音频重编码，画面无损
+    if acodec:
+        cmd += ["-c:a", acodec]
+    cmd.append(output_path)
+    return cmd
+
+
+def _build_denoise_video(input_paths: list[str], output_path: str, _params: dict) -> list[str]:
+    """视频画面降噪：hqdn3d 时域+空域降噪，输出 mp4 重编码。"""
+    vf = ops_config.globals.denoise_video.filter
+    return ["ffmpeg", "-y", "-i", input_paths[0], "-vf", vf,
+            "-c:v", "libx264", "-c:a", "aac",
+            "-preset", ops_config.globals.encode_preset, output_path]
+
+
+async def _build_pitch_shift(input_paths: list[str], output_path: str, params: dict) -> list[str]:
+    """音高变换：变调不变速（asetrate + aresample + atempo），需 ffprobe 取采样率。
+
+    ratio = 2^(s/12)（升为正）；atempo 补偿 tempo = 2^(-s/12)，保证时长不变。
+    ±12 半音（ratio∈[0.5,2]）对应单段 atempo 的 0.5~2.0 上限。
+    """
+    semitones = int(params["semitones"])
+    if not -12 <= semitones <= 12:
+        raise ValueError("semitones 必须在 -12 ~ +12 之间")
+
+    info = await ffprobe(input_paths[0])
+    sr = info.get("sample_rate") or 44100
+    ratio = 2 ** (semitones / 12)
+    tempo = 2 ** (-semitones / 12)
+    af = ops_config.globals.filters.pitch_shift.format(
+        sr=sr, ratio=round(ratio, 6), tempo=round(tempo, 6)
+    )
+
+    is_video = detect_kind(input_paths[0]) == "video"
+    cmd = ["ffmpeg", "-y", "-i", input_paths[0], "-af", af]
+    if is_video:
+        cmd += ["-c:v", "copy"]   # 视频：仅音频重编码，画面无损
+    cmd.append(output_path)
+    return cmd
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 策略字典 + 派发入口
 # ═══════════════════════════════════════════════════════════════════════════
@@ -688,6 +762,11 @@ _OPERATION_BUILDERS: dict[str, callable] = {
     # v1.2.1 新增
     "add_audio_track":    _build_add_audio_track,
     "remove_audio":       _build_remove_audio,
+    # v1.2.2 新增
+    "enhance":            _build_enhance,
+    "denoise_audio":      _build_denoise_audio,
+    "denoise_video":      _build_denoise_video,
+    "pitch_shift":        _build_pitch_shift,
 }
 
 # 启动时一致性校验：YAML 定义了操作必须有对应 builder

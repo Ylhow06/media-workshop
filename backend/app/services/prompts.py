@@ -289,6 +289,55 @@ TOOLS = [
             "description": "去除视频的原生音轨（删除声音轨道，输出无声视频），画面保持原画质。",
             "parameters": {"type": "object", "properties": {}, "required": []}
         }
+    },
+    # ── v1.2.2 新增：图像增强 / 降噪 / 音高变换 ──
+    {
+        "type": "function",
+        "function": {
+            "name": "enhance",
+            "description": "对视频做图像增强（皮肤柔化、细节锐化、肤色提亮）。注意：不含瘦脸/大眼等形变。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "strength": {
+                        "type": "string",
+                        "enum": ["subtle", "medium", "strong"],
+                        "description": "增强强度，默认 medium"
+                    }
+                },
+                "required": []
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "denoise_audio",
+            "description": "去除音频中的底噪/环境噪音（音频文件，或视频的音轨）。注意：只处理声音，不处理画面。",
+            "parameters": {"type": "object", "properties": {}, "required": []}
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "denoise_video",
+            "description": "去除视频画面中的噪点。注意：只处理画面，不处理声音。",
+            "parameters": {"type": "object", "properties": {}, "required": []}
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "pitch_shift",
+            "description": "改变音频（或视频音轨）的音高，同时保持时长不变。正数升高、负数降低，范围 -12~+12 半音。注意：仅改变音高，不改变音色。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "semitones": {"type": "integer", "description": "半音偏移，-12~+12，升为正、降为负"}
+                },
+                "required": ["semitones"]
+            }
+        }
     }
 ]
 
@@ -313,6 +362,10 @@ SYSTEM_PROMPT = (
     "- mix_audio：多轨混音（仅纯音频文件）\n"
     "- add_audio_track：给视频添加配音/背景音并与原声混音（保留原声；视频无音轨时直接添加；video_index + audio_index）\n"
     "- remove_audio：去除视频原生音轨（输出无声视频）\n"
+    "- enhance：视频图像增强（皮肤柔化/锐化/提亮，不含人脸形变）\n"
+    "- denoise_audio：去除音频底噪/环境噪音（可作用于音频文件或视频音轨，只处理声音）\n"
+    "- denoise_video：去除视频画面噪点（只处理画面）\n"
+    "- pitch_shift：音高变换（变调不变速；仅音高，非音色）\n"
     "\n输入类型约束：\n"
     "- merge_audios / mix_audio 仅接受纯音频文件；若上传的文件包含视频，不要选择这两个工具\n"
     "- add_audio_track / replace_audio 需要 1 个视频 + 1 个音频；若用户要求保留原声加配音请用 add_audio_track，覆盖原声用 replace_audio"
