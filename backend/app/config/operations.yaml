@@ -164,3 +164,20 @@ operations:
     output_ext: { rule: "param", param: "output_format", default: "mp3" }
     needs_ffprobe: false
     needs_pil: false
+
+  # ── v1.2.1：新增操作（2 种）──────────────────────────────────
+
+  add_audio_track:
+    # 1 视频 + 1 音频：视频有音轨时与原音轨混音（保留原声），无音轨时直接添加；
+    # 位置语义（video_index / audio_index）由 builder 强校验
+    inputs: { min: 2, max: 2, kinds: ["video", "audio"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: true
+    needs_pil: false
+
+  remove_audio:
+    # 去除视频原生音轨（输出无声视频，-an + 视频流 copy 不重编码）
+    inputs: { min: 1, max: 1, kinds: ["video"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: false
+    needs_pil: false

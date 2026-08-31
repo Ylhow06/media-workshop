@@ -7,7 +7,7 @@
 import json
 
 
-# ── 操作工具定义（16 个独立工具）──
+# ── 操作工具定义（18 个独立工具）──
 TOOLS = [
     # ── v1.0.0 保留 ──
     {
@@ -265,6 +265,30 @@ TOOLS = [
                 "required": ["file_indices"]
             }
         }
+    },
+    # ── v1.2.1 新增：配音混音 / 去除原生音轨（2 个）──
+    {
+        "type": "function",
+        "function": {
+            "name": "add_audio_track",
+            "description": "给视频添加一段音频（配音/背景音）：视频有原音轨时与原声混音（保留原声），无音轨时直接添加，自动对齐视频时长。注意：想完全覆盖原声请用 replace_audio。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "video_index": {"type": "integer", "description": "视频文件的索引"},
+                    "audio_index": {"type": "integer", "description": "音频文件的索引"}
+                },
+                "required": ["video_index", "audio_index"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "remove_audio",
+            "description": "去除视频的原生音轨（删除声音轨道，输出无声视频），画面保持原画质。",
+            "parameters": {"type": "object", "properties": {}, "required": []}
+        }
     }
 ]
 
@@ -287,9 +311,11 @@ SYSTEM_PROMPT = (
     "- replace_audio：用音频替换视频音轨（会覆盖原音轨；video_index + audio_index）\n"
     "- add_image_watermark：叠加图片水印（video_index + image_index）\n"
     "- mix_audio：多轨混音（仅纯音频文件）\n"
+    "- add_audio_track：给视频添加配音/背景音并与原声混音（保留原声；视频无音轨时直接添加；video_index + audio_index）\n"
+    "- remove_audio：去除视频原生音轨（输出无声视频）\n"
     "\n输入类型约束：\n"
     "- merge_audios / mix_audio 仅接受纯音频文件；若上传的文件包含视频，不要选择这两个工具\n"
-    "- 若用户要求给视频加配音但保留原音（不覆盖原音），当前版本暂不支持此操作，请回复'暂不支持此操作'"
+    "- add_audio_track / replace_audio 需要 1 个视频 + 1 个音频；若用户要求保留原声加配音请用 add_audio_track，覆盖原声用 replace_audio"
 )
 
 UNSUPPORTED_MESSAGE = "暂不支持此操作，敬请期待后续更新"

@@ -43,7 +43,7 @@ class TestLoadSuccess:
 
     def test_operations_count_matches_spec(self):
         from app.services.operation_config import ops_config
-        assert len(ops_config.operations) == 16   # 11 单文件 + 5 多文件
+        assert len(ops_config.operations) == 18   # 11 单文件 + 5 多文件 + 2 v1.2.1
 
     def test_globals_fields(self):
         from app.services.operation_config import ops_config
@@ -214,7 +214,7 @@ class TestIntegration:
         names = list(ops_config.operations.keys())
         assert "merge_videos" in names
         assert "convert_format" in names
-        assert len(names) == 16
+        assert len(names) == 18
 
         # 读取单个操作的元数据
         spec = ops_config.operations["merge_videos"]

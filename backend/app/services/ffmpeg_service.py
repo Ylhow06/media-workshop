@@ -603,6 +603,63 @@ async def _build_mix_audio(input_paths: list[str], output_path: str, params: dic
     return cmd
 
 
+# ── v1.2.1 新增：配音混音 / 去除原生音轨 ──
+
+async def _build_add_audio_track(
+    input_paths: list[str], output_path: str, params: dict,
+) -> list[str]:
+    """添加音轨（配音）：视频有原音轨时与原声混音（保留原声），无音轨时直接添加。
+
+    AI 通过 video_index / audio_index 指定具体文件，builder 内强校验类型。
+    对齐策略与 replace_audio 一致：apad 静音补齐 + -t 截断，双保险对齐视频时长。
+    """
+    video_path = input_paths[params["video_index"]]
+    audio_path = input_paths[params["audio_index"]]
+    if detect_kind(video_path) != "video":
+        raise ValueError(f"add_audio_track video_index 指向非视频文件: {video_path}")
+    if detect_kind(audio_path) != "audio":
+        raise ValueError(f"add_audio_track audio_index 指向非音频文件: {audio_path}")
+
+    info = await ffprobe(video_path)
+    vid_dur = info.get("duration", 0)
+    if vid_dur <= 0:
+        raise ValueError("无法获取视频时长，无法对齐音轨")
+
+    cmd = ["ffmpeg", "-y", "-i", video_path, "-i", audio_path]
+    if info.get("has_audio"):
+        # 视频有原音轨 → 与原声混音（amix normalize=1 自动均衡，保留原声）
+        amix = ops_config.globals.filters.amix.format(n=2)
+        cmd += [
+            "-filter_complex",
+            f"[0:a]aresample=48000[a0];[1:a]aresample=48000[a1];[a0][a1]{amix},apad[a]",
+            "-map", "0:v", "-map", "[a]",
+        ]
+    else:
+        # 视频无音轨 → 直接添加音轨（等效"添加配音"）
+        cmd += [
+            "-filter_complex",
+            "[1:a]aresample=48000,apad[a]",
+            "-map", "0:v", "-map", "[a]",
+        ]
+    cmd += [
+        "-t", str(vid_dur),
+        "-c:v", "libx264", "-c:a", "aac",
+        "-preset", ops_config.globals.encode_preset,
+        output_path,
+    ]
+    return cmd
+
+
+def _build_remove_audio(input_paths: list[str], output_path: str, _params: dict) -> list[str]:
+    """去除视频原生音轨：-an 删除音频流，视频流 -c:v copy 不重编码（与 adjust_volume 一致）。"""
+    return [
+        "ffmpeg", "-y",
+        "-i", input_paths[0],
+        "-an", "-c:v", "copy",
+        output_path,
+    ]
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 策略字典 + 派发入口
 # ═══════════════════════════════════════════════════════════════════════════
@@ -628,6 +685,9 @@ _OPERATION_BUILDERS: dict[str, callable] = {
     "replace_audio":      _build_replace_audio,
     "add_image_watermark": _build_add_image_watermark,
     "mix_audio":          _build_mix_audio,
+    # v1.2.1 新增
+    "add_audio_track":    _build_add_audio_track,
+    "remove_audio":       _build_remove_audio,
 }
 
 # 启动时一致性校验：YAML 定义了操作必须有对应 builder

@@ -609,6 +609,122 @@ class TestMixAudio:
         assert "amix=inputs=2:normalize=1" in cmd_str
 
 
+# ═══════════════════════ v1.2.1 新增：配音混音 / 去除原生音轨 ═════════════
+
+class TestAddAudioTrack:
+    TASK_ID = "at123def456"
+
+    @pytest.mark.asyncio
+    async def test_mix_with_original_audio(self, ffmpeg_dirs):
+        """视频有原音轨 → 原声与配音 amix 混音（保留原声），apad+-t 对齐时长"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        audio = os.path.join(upload_dir, "dub.mp3")
+        with open(audio, "wb") as f:
+            f.write(b"\x00" * 100)
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"duration": 60.0, "has_audio": True}
+            cmd, out, temp_files = await build_ffmpeg_command(
+                [test_input, audio], result_dir, self.TASK_ID,
+                "add_audio_track", {"video_index": 0, "audio_index": 1},
+            )
+        cmd_str = " ".join(cmd)
+        assert "amix=inputs=2:normalize=1" in cmd_str
+        assert "[0:a]" in cmd_str and "[1:a]" in cmd_str
+        assert "apad" in cmd_str
+        assert "-map 0:v" in cmd_str and "-map [a]" in cmd_str
+        t_idx = cmd.index("-t")
+        assert cmd[t_idx + 1] == "60.0"
+        assert "libx264" in cmd_str and "aac" in cmd_str
+        assert out.endswith(".mp4")
+        assert temp_files == []
+
+    @pytest.mark.asyncio
+    async def test_direct_add_when_video_has_no_audio(self, ffmpeg_dirs):
+        """视频无音轨 → 直接添加音轨（无 amix），等效"添加配音" """
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        audio = os.path.join(upload_dir, "dub.mp3")
+        with open(audio, "wb") as f:
+            f.write(b"\x00" * 100)
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"duration": 30.0, "has_audio": False}
+            cmd, out, temp_files = await build_ffmpeg_command(
+                [test_input, audio], result_dir, self.TASK_ID,
+                "add_audio_track", {"video_index": 0, "audio_index": 1},
+            )
+        cmd_str = " ".join(cmd)
+        assert "amix" not in cmd_str
+        assert "[1:a]" in cmd_str and "apad" in cmd_str
+        assert "-map 0:v" in cmd_str and "-map [a]" in cmd_str
+        t_idx = cmd.index("-t")
+        assert cmd[t_idx + 1] == "30.0"
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_invalid_video_index(self, ffmpeg_dirs):
+        """video_index 指向非视频文件 → ValueError"""
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        audio = os.path.join(upload_dir, "dub.mp3")
+        with open(audio, "wb") as f:
+            f.write(b"\x00" * 100)
+        with pytest.raises(ValueError, match="非视频文件"):
+            await build_ffmpeg_command(
+                [audio, audio], result_dir, self.TASK_ID,
+                "add_audio_track", {"video_index": 0, "audio_index": 1},
+            )
+
+    @pytest.mark.asyncio
+    async def test_invalid_audio_index(self, ffmpeg_dirs):
+        """audio_index 指向非音频文件 → ValueError"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with pytest.raises(ValueError, match="非音频文件"):
+            await build_ffmpeg_command(
+                [test_input, test_input], result_dir, self.TASK_ID,
+                "add_audio_track", {"video_index": 0, "audio_index": 1},
+            )
+
+    @pytest.mark.asyncio
+    async def test_needs_exactly_2_inputs(self, ffmpeg_dirs):
+        """输入数非 2（多文件操作元数据约束）→ ValueError"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with pytest.raises(ValueError, match="至少需要 2"):
+            await build_ffmpeg_command(
+                [test_input], result_dir, self.TASK_ID,
+                "add_audio_track", {"video_index": 0, "audio_index": 1},
+            )
+
+
+class TestRemoveAudio:
+    TASK_ID = "rm123def456"
+
+    @pytest.mark.asyncio
+    async def test_remove_audio_track(self, ffmpeg_dirs):
+        """去除原生音轨：-an 删除音频流，-c:v copy 不重编码画面"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, out, temp_files = await build_ffmpeg_command(
+            [test_input], result_dir, self.TASK_ID,
+            "remove_audio", {},
+        )
+        cmd_str = " ".join(cmd)
+        assert "-an" in cmd_str
+        assert "-c:v" in cmd_str and "copy" in cmd_str
+        assert "aac" not in cmd_str        # 不编码音频
+        assert out.endswith(".mp4")
+        assert temp_files == []
+
+    @pytest.mark.asyncio
+    async def test_remove_audio_single_video_input(self, ffmpeg_dirs):
+        """仅接受视频输入（音频文件 → ValueError）"""
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        mp3 = os.path.join(upload_dir, "a.mp3")
+        with open(mp3, "wb") as f:
+            f.write(b"\x00" * 100)
+        with pytest.raises(ValueError, match="不支持该输入类型"):
+            await build_ffmpeg_command(
+                [mp3], result_dir, self.TASK_ID,
+                "remove_audio", {},
+            )
+
+
 # ═══════════════════════ 路径白名单校验 ════════════════════════════════
 
 class TestPathValidation:
@@ -819,14 +935,15 @@ class TestStartupConsistency:
         extra = builder_ops - yaml_ops
         assert not extra, f"有 builder 但未在 YAML 注册: {sorted(extra)}"
 
-    def test_all_16_operations_registered(self):
+    def test_all_18_operations_registered(self):
         from app.services.ffmpeg_service import _OPERATION_BUILDERS
-        assert len(_OPERATION_BUILDERS) == 16
+        assert len(_OPERATION_BUILDERS) == 18
         expected = {
             "convert_format", "trim", "adjust_resolution", "extract_audio",
             "add_watermark", "change_speed", "rotate", "adjust_volume",
             "compress", "crop", "reverse",
             "merge_videos", "merge_audios", "replace_audio",
             "add_image_watermark", "mix_audio",
+            "add_audio_track", "remove_audio",
         }
         assert set(_OPERATION_BUILDERS.keys()) == expected
