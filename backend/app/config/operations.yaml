@@ -225,3 +225,12 @@ operations:
     output_ext: { rule: "input" }
     needs_ffprobe: true
     needs_pil: false
+
+  # ── v1.2.3：新增操作（1 种）──────────────────────────────────
+
+  burn_subtitle:
+    # 字幕烧录：1 视频 + 1 字幕；位置语义（video_index / subtitle_index）由 builder 强校验
+    inputs: { min: 2, max: 2, kinds: ["video", "subtitle"] }
+    output_ext: { rule: "fixed", value: "mp4" }
+    needs_ffprobe: false
+    needs_pil: false

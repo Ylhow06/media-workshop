@@ -338,6 +338,23 @@ TOOLS = [
                 "required": ["semitones"]
             }
         }
+    },
+    # ── v1.2.3 新增：字幕烧录 ──
+    {
+        "type": "function",
+        "function": {
+            "name": "burn_subtitle",
+            "description": "把字幕文件烧录进视频画面（字幕合成进视频，不可去除）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "video_index": {"type": "integer", "description": "视频文件的索引"},
+                    "subtitle_index": {"type": "integer", "description": "字幕文件的索引（.srt/.ass）"},
+                    "font_size": {"type": "integer", "description": "字号，默认 24"}
+                },
+                "required": ["video_index", "subtitle_index"]
+            }
+        }
     }
 ]
 
@@ -366,9 +383,11 @@ SYSTEM_PROMPT = (
     "- denoise_audio：去除音频底噪/环境噪音（可作用于音频文件或视频音轨，只处理声音）\n"
     "- denoise_video：去除视频画面噪点（只处理画面）\n"
     "- pitch_shift：音高变换（变调不变速；仅音高，非音色）\n"
+    "- burn_subtitle：把字幕烧录进视频（video_index + subtitle_index）\n"
     "\n输入类型约束：\n"
     "- merge_audios / mix_audio 仅接受纯音频文件；若上传的文件包含视频，不要选择这两个工具\n"
-    "- add_audio_track / replace_audio 需要 1 个视频 + 1 个音频；若用户要求保留原声加配音请用 add_audio_track，覆盖原声用 replace_audio"
+    "- add_audio_track / replace_audio 需要 1 个视频 + 1 个音频；若用户要求保留原声加配音请用 add_audio_track，覆盖原声用 replace_audio\n"
+    "- burn_subtitle 需要 1 个视频 + 1 个字幕文件（.srt/.ass）"
 )
 
 UNSUPPORTED_MESSAGE = "暂不支持此操作，敬请期待后续更新"

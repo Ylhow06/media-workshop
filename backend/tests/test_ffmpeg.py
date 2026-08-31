@@ -873,6 +873,89 @@ class TestPitchShift:
             )
 
 
+# ═══════════════════════ v1.2.3 新增：字幕烧录 ═════════════════════════════
+
+class TestBurnSubtitle:
+    TASK_ID = "bs123def456"
+
+    @pytest.mark.asyncio
+    async def test_burn_subtitle(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        sub = os.path.join(upload_dir, "sub.srt")
+        with open(sub, "wb") as f:
+            f.write(b"1\n00:00:01,000 --> 00:00:03,000\nhello\n")
+        cmd, out, temp_files = await build_ffmpeg_command(
+            [test_input, sub], result_dir, self.TASK_ID,
+            "burn_subtitle", {"video_index": 0, "subtitle_index": 1},
+        )
+        cmd_str = " ".join(cmd)
+        assert "subtitles=" in cmd_str
+        assert "force_style" in cmd_str
+        assert "libx264" in cmd_str and "aac" in cmd_str
+        assert out.endswith(".mp4")
+        assert temp_files == []
+
+    @pytest.mark.asyncio
+    async def test_burn_subtitle_escapes_windows_backslash(self, ffmpeg_dirs):
+        """Windows 路径反斜杠必须转正斜杠，否则 ffmpeg 滤镜把 \\ 当转义符吞掉路径分隔符"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        sub = os.path.join(upload_dir, "sub.srt")   # Windows 下含反斜杠
+        with open(sub, "wb") as f:
+            f.write(b"1\n00:00:01,000 --> 00:00:03,000\nhi\n")
+        cmd, out, _ = await build_ffmpeg_command(
+            [test_input, sub], result_dir, self.TASK_ID,
+            "burn_subtitle", {"video_index": 0, "subtitle_index": 1},
+        )
+        vf = cmd[cmd.index("-vf") + 1]
+        assert "sub.srt" in vf
+        assert "\\sub.srt" not in vf     # 不再出现「反斜杠 + 文件名」
+        assert "/sub.srt" in vf          # 已转正斜杠
+
+    @pytest.mark.asyncio
+    async def test_burn_subtitle_custom_font_size(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        sub = os.path.join(upload_dir, "sub.ass")
+        with open(sub, "wb") as f:
+            f.write(b"[Script Info]\n")
+        cmd, out, _ = await build_ffmpeg_command(
+            [test_input, sub], result_dir, self.TASK_ID,
+            "burn_subtitle", {"video_index": 0, "subtitle_index": 1, "font_size": 28},
+        )
+        cmd_str = " ".join(cmd)
+        assert "FontSize=28" in cmd_str
+        assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_burn_subtitle_invalid_video_index(self, ffmpeg_dirs):
+        upload_dir, result_dir, _ = ffmpeg_dirs
+        sub = os.path.join(upload_dir, "sub.srt")
+        with open(sub, "wb") as f:
+            f.write(b"x")
+        with pytest.raises(ValueError, match="非视频文件"):
+            await build_ffmpeg_command(
+                [sub, sub], result_dir, self.TASK_ID,
+                "burn_subtitle", {"video_index": 0, "subtitle_index": 1},
+            )
+
+    @pytest.mark.asyncio
+    async def test_burn_subtitle_invalid_subtitle_index(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with pytest.raises(ValueError, match="非字幕文件"):
+            await build_ffmpeg_command(
+                [test_input, test_input], result_dir, self.TASK_ID,
+                "burn_subtitle", {"video_index": 0, "subtitle_index": 1},
+            )
+
+    @pytest.mark.asyncio
+    async def test_burn_subtitle_needs_2_inputs(self, ffmpeg_dirs):
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with pytest.raises(ValueError, match="至少需要 2"):
+            await build_ffmpeg_command(
+                [test_input], result_dir, self.TASK_ID,
+                "burn_subtitle", {"video_index": 0, "subtitle_index": 1},
+            )
+
+
 # ═══════════════════════ 路径白名单校验 ════════════════════════════════
 
 class TestPathValidation:
@@ -1022,6 +1105,8 @@ class TestHelpers:
         assert detect_kind("img.jpg") == "image"
         assert detect_kind("img.jpeg") == "image"
         assert detect_kind("img.webp") == "image"
+        assert detect_kind("sub.srt") == "subtitle"
+        assert detect_kind("sub.ass") == "subtitle"
 
     def test_parse_fps(self):
         from app.services.ffmpeg_service import _parse_fps
@@ -1083,9 +1168,9 @@ class TestStartupConsistency:
         extra = builder_ops - yaml_ops
         assert not extra, f"有 builder 但未在 YAML 注册: {sorted(extra)}"
 
-    def test_all_22_operations_registered(self):
+    def test_all_23_operations_registered(self):
         from app.services.ffmpeg_service import _OPERATION_BUILDERS
-        assert len(_OPERATION_BUILDERS) == 22
+        assert len(_OPERATION_BUILDERS) == 23
         expected = {
             "convert_format", "trim", "adjust_resolution", "extract_audio",
             "add_watermark", "change_speed", "rotate", "adjust_volume",
@@ -1094,5 +1179,6 @@ class TestStartupConsistency:
             "add_image_watermark", "mix_audio",
             "add_audio_track", "remove_audio",
             "enhance", "denoise_audio", "denoise_video", "pitch_shift",
+            "burn_subtitle",
         }
         assert set(_OPERATION_BUILDERS.keys()) == expected

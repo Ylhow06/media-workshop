@@ -16,6 +16,7 @@
             <text wx:if="{{item.kind === 'video'}}">🎬</text>
             <text wx:elif="{{item.kind === 'audio'}}">🎵</text>
             <text wx:elif="{{item.kind === 'image'}}">🖼️</text>
+            <text wx:elif="{{item.kind === 'subtitle'}}">📝</text>
           </view>
           <view class="file-info" bindtap="previewFileItem" data-id="{{item.id}}">
             <text class="file-name">{{item.name}}</text>

@@ -67,6 +67,9 @@ class Settings:
     )
     MAX_IMAGE_SIZE_MB: int = int(os.getenv("MAX_IMAGE_SIZE_MB", "10"))
 
+    # v1.2.3 新增：字幕文件上传大小限制（字幕为纯文本，默认 2MB）
+    MAX_SUBTITLE_SIZE_MB: int = int(os.getenv("MAX_SUBTITLE_SIZE_MB", "2"))
+
     @property
     def has_agnes_key(self) -> bool:
         return bool(self.AGNES_API_KEY.strip())

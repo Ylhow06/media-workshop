@@ -18,4 +18,4 @@ class TaskFile(Base):
     original_filename = Column(String(256), nullable=False)
     file_size         = Column(Integer, nullable=False)
     seq               = Column(Integer, nullable=False)       # 上传顺序，0 起
-    kind              = Column(String(16), nullable=False)    # video / audio / image
+    kind              = Column(String(16), nullable=False)    # video / audio / image / subtitle

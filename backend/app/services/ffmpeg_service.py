@@ -27,6 +27,7 @@ from app.services.operation_config import ops_config
 _VIDEO_EXTENSIONS = {"mp4", "avi", "mov", "mkv", "flv", "webm"}
 _AUDIO_EXTENSIONS = {"mp3", "wav", "aac", "flac", "ogg", "m4a", "wma"}
 _IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+_SUBTITLE_EXTENSIONS = {"srt", "ass"}          # v1.2.3 新增
 _VALID_EXTENSIONS = _VIDEO_EXTENSIONS | _AUDIO_EXTENSIONS | _IMAGE_EXTENSIONS
 
 
@@ -46,6 +47,8 @@ def detect_kind(filepath: str) -> str:
     ext = _get_extension(filepath)
     if ext in _IMAGE_EXTENSIONS:
         return "image"
+    if ext in _SUBTITLE_EXTENSIONS:             # v1.2.3 新增
+        return "subtitle"
     if ext in _AUDIO_EXTENSIONS:
         return "audio"
     return "video" if ext in _VIDEO_EXTENSIONS else "unknown"
@@ -734,6 +737,37 @@ async def _build_pitch_shift(input_paths: list[str], output_path: str, params: d
     return cmd
 
 
+# ── v1.2.3 新增：字幕烧录 ──
+
+async def _build_burn_subtitle(
+    input_paths: list[str], output_path: str, params: dict,
+) -> list[str]:
+    """字幕烧录：subtitles 滤镜（libass），视频+音频重编码输出 mp4。
+
+    AI 通过 video_index / subtitle_index 指定文件，builder 内强校验类型。
+    """
+    video_path = input_paths[params["video_index"]]
+    subtitle_path = input_paths[params["subtitle_index"]]
+    if detect_kind(video_path) != "video":
+        raise ValueError(f"burn_subtitle video_index 指向非视频文件: {video_path}")
+    if detect_kind(subtitle_path) != "subtitle":
+        raise ValueError(f"burn_subtitle subtitle_index 指向非字幕文件: {subtitle_path}")
+
+    font_size = int(params.get("font_size", 24))
+    # 路径安全处理：
+    # - Windows 反斜杠 → 正斜杠：ffmpeg 滤镜中 `\` 是转义符，会吞掉路径分隔符（Linux 本就用 /）
+    # - 转义单引号后放入 '...' 引用（盘符冒号 C: 由引号保护，无需转义）
+    escaped = subtitle_path.replace("\\", "/").replace("'", "\\'")
+    vf = f"subtitles=filename='{escaped}':force_style='FontSize={font_size},Alignment=2'"
+
+    return ["ffmpeg", "-y",
+            "-i", video_path,
+            "-vf", vf,
+            "-c:v", "libx264", "-c:a", "aac",
+            "-preset", ops_config.globals.encode_preset,
+            output_path]
+
+
 # ═══════════════════════════════════════════════════════════════════════════
 # 策略字典 + 派发入口
 # ═══════════════════════════════════════════════════════════════════════════
@@ -767,6 +801,8 @@ _OPERATION_BUILDERS: dict[str, callable] = {
     "denoise_audio":      _build_denoise_audio,
     "denoise_video":      _build_denoise_video,
     "pitch_shift":        _build_pitch_shift,
+    # v1.2.3 新增
+    "burn_subtitle":      _build_burn_subtitle,
 }
 
 # 启动时一致性校验：YAML 定义了操作必须有对应 builder

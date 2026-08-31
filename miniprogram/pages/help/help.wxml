@@ -136,6 +136,12 @@
         <text class="op-desc">变调不变速，仅改变音高（非音色）</text>
         <text class="op-example">"音调升高一个八度"、"变调"</text>
       </view>
+      <!-- v1.2.3 新增 -->
+      <view class="op-item">
+        <text class="op-name">字幕烧录</text>
+        <text class="op-desc">把字幕文件（.srt/.ass）合成进视频画面</text>
+        <text class="op-example">"给视频烧录字幕"、"把字幕压进视频"</text>
+      </view>
     </view>
   </view>
 

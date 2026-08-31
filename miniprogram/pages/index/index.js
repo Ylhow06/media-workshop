@@ -71,8 +71,9 @@ Page({
           if (/\.(mp4|avi|mov|mkv|wmv|flv|webm)$/i.test(name)) kind = 'video';
           else if (/\.(mp3|wav|aac|flac|ogg|wma|m4a)$/i.test(name)) kind = 'audio';
           else if (/\.(png|jpg|jpeg|webp)$/i.test(name)) kind = 'image';
+          else if (/\.(srt|ass)$/i.test(name)) kind = 'subtitle';
           if (!kind) {
-            wx.showToast({ title: '仅支持音视频或图片文件', icon: 'none', duration: 2000 });
+            wx.showToast({ title: '仅支持音视频、图片或字幕文件', icon: 'none', duration: 2000 });
             return;
           }
           this.addFile(file.path, file.size, kind, name);
@@ -82,10 +83,11 @@ Page({
   },
 
   addFile(path, size, kind, overrideName) {
-    const max = kind === 'video' ? constants.MAX_VIDEO_SIZE
-              : kind === 'image' ? constants.MAX_IMAGE_SIZE : constants.MAX_AUDIO_SIZE;
-    const limitLabel = kind === 'video' ? '200MB' : (kind === 'image' ? '10MB' : '50MB');
-    const label = kind === 'video' ? '视频' : (kind === 'image' ? '图片' : '音频');
+    let max, limitLabel, label;
+    if (kind === 'video') { max = constants.MAX_VIDEO_SIZE; limitLabel = '200MB'; label = '视频'; }
+    else if (kind === 'image') { max = constants.MAX_IMAGE_SIZE; limitLabel = '10MB'; label = '图片'; }
+    else if (kind === 'subtitle') { max = constants.MAX_SUBTITLE_SIZE; limitLabel = '2MB'; label = '字幕'; }
+    else { max = constants.MAX_AUDIO_SIZE; limitLabel = '50MB'; label = '音频'; }
 
     if (size > max) {
       wx.showToast({ title: `${label}文件不能超过${limitLabel}`, icon: 'none', duration: 2500 });
@@ -135,6 +137,8 @@ Page({
         current: file.path,
         fail: () => wx.showToast({ title: '预览失败', icon: 'none' })
       });
+    } else if (file.kind === 'subtitle') {
+      wx.showToast({ title: '字幕文件暂不支持预览', icon: 'none' });
     } else {
       this.openAudioPlayer(file);
     }
