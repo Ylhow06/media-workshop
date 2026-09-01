@@ -26,6 +26,8 @@
 - **图片上传** — 支持 PNG/JPG/JPEG/WebP 图片上传（≤10MB），用于图片水印等辅助场景
 - **双 AI 服务** — 可自备 DeepSeek API Key，未配置时自动使用平台免费的 Agnes 2.5 Flash 模型，支持手动切换
 - **结果操作** — 视频可保存到相册，文件可转发给好友或保存到本地
+- **继续处理** — 在成功处理的结果文件基础上继续加工，无需重新上传（首页结果卡片与历史记录均可入口，结果未过期时可用）
+- **版本更新记录** — "我的"页面查看全部历史版本的功能与发布日期
 - **文件自动清理** — 原始文件处理完即删，结果文件 30 分钟后自动清理
 
 ## 技术架构
@@ -140,6 +142,7 @@ docker compose up -d
 | POST | `/api/upload` | 上传文件（视频/音频/图片） |
 | DELETE | `/api/upload/{file_id}` | 删除已上传但未创建任务的文件（多文件上传失败时清理） |
 | POST | `/api/tasks` | 提交处理任务（支持 `file_ids` 数组） |
+| POST | `/api/tasks/{task_id}/reuse` | 继续处理：复用旧任务结果文件创建新任务（支持可选 `file_ids` 追加） |
 | GET | `/api/tasks/{task_id}` | 查询任务状态 |
 | GET | `/api/tasks` | 历史任务列表 |
 | GET | `/api/download/{task_id}` | 下载结果文件 |
@@ -149,8 +152,6 @@ docker compose up -d
 | DELETE | `/api/apikey` | 清除 API Key（清除后降级 Agnes 免费模型） |
 | GET | `/api/agreements/user` | 获取用户协议 |
 | GET | `/api/agreements/privacy` | 获取隐私协议 |
-
-详见 [开发文档_v1.0](docs/开发文档_v1.0.md)、[开发文档_v1.1](docs/开发文档_v1.1.md) 与 [开发文档_v1.2](docs/开发文档_v1.2.md)
 
 ## 开发说明
 
