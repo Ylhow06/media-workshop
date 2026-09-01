@@ -300,3 +300,235 @@ class TestDeleteUploadedFile:
         assert os.path.isfile(p)
 
         os.remove(p)
+
+
+class TestReuseTask:
+    """POST /api/tasks/{task_id}/reuse 继续处理接口测试（v1.2.4）"""
+
+    def _create_success_task_with_result(self, db_session, client, auth_headers, result_filename="result_output.mp4"):
+        """辅助函数：创建一个 status=success 且有 result_path 的任务"""
+        from app.models.task import Task
+        upload_dir = settings.UPLOAD_DIR
+        result_dir = settings.RESULT_DIR
+        os.makedirs(result_dir, exist_ok=True)
+        result_path = os.path.join(result_dir, result_filename)
+        with open(result_path, "wb") as f:
+            f.write(b"\x00" * 200)
+
+        # 先创建上传源文件
+        src_fid = "reuse_src_fid"
+        src_path = os.path.join(upload_dir, f"{src_fid}.mp4")
+        with open(src_path, "wb") as f:
+            f.write(b"\x00" * 100)
+
+        # 创建新任务（使用 file_id 兼容路径）
+        create_resp = client.post(
+            "/api/tasks",
+            headers=auth_headers,
+            json={"file_id": src_fid, "description": "原始任务", "original_filename": "src.mp4"},
+        )
+        task_id = create_resp.json()["task_id"]
+
+        # 将任务状态更新为 success，并写入 result_path
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        task.status = "success"
+        task.result_path = result_path
+        task.result_size = 200
+        db_session.commit()
+        os.remove(src_path)
+        return task_id, result_path
+
+    @pytest.mark.asyncio
+    async def test_reuse_success_creates_new_task(self, client, auth_headers, test_user_with_api_key, db_session):
+        """成功任务可继续处理，返回新 task_id，结果副本作为 seq 0"""
+        task_id, result_path = self._create_success_task_with_result(db_session, client, auth_headers)
+
+        resp = client.post(
+            f"/api/tasks/{task_id}/reuse",
+            headers=auth_headers,
+            json={"description": "在结果上叠加水印", "file_ids": None},
+        )
+        assert resp.status_code == 201
+        data = resp.json()
+        assert "task_id" in data
+        assert data["status"] == "pending"
+
+        # 验证新任务在数据库中
+        from app.models.task import Task
+        from app.models.task_file import TaskFile
+        new_task = db_session.query(Task).filter_by(task_id=data["task_id"]).first()
+        assert new_task is not None
+        assert new_task.status == "pending"
+        assert new_task.task_description == "在结果上叠加水印"
+
+        # 验证 task_files：结果副本 seq=0
+        files = db_session.query(TaskFile).filter_by(task_id=data["task_id"]).order_by(TaskFile.seq).all()
+        assert len(files) == 1
+        assert files[0].seq == 0
+        assert files[0].input_path.startswith(settings.UPLOAD_DIR)
+        # 原始结果文件仍存在（复制而非移动）
+        assert os.path.isfile(result_path)
+
+    @pytest.mark.asyncio
+    async def test_reuse_with_additional_files(self, client, auth_headers, test_user_with_api_key, db_session):
+        """继续处理时追加新文件，新文件排在结果副本之后（seq 1）"""
+        task_id, _ = self._create_success_task_with_result(db_session, client, auth_headers)
+
+        # 模拟新增上传文件
+        upload_dir = settings.UPLOAD_DIR
+        new_fid = "new_added_fid"
+        new_path = os.path.join(upload_dir, f"{new_fid}.mp4")
+        with open(new_path, "wb") as f:
+            f.write(b"\x00" * 150)
+
+        resp = client.post(
+            f"/api/tasks/{task_id}/reuse",
+            headers=auth_headers,
+            json={"description": "合并新文件", "file_ids": [new_fid]},
+        )
+        assert resp.status_code == 201
+
+        from app.models.task import Task
+        from app.models.task_file import TaskFile
+        new_task = db_session.query(Task).filter_by(task_id=resp.json()["task_id"]).first()
+        files = db_session.query(TaskFile).filter_by(task_id=new_task.task_id).order_by(TaskFile.seq).all()
+        assert len(files) == 2
+        assert files[0].seq == 0  # 结果副本
+        assert files[1].seq == 1  # 新增文件
+        assert files[1].file_id == new_fid
+
+        os.remove(new_path)
+
+    @pytest.mark.asyncio
+    async def test_reuse_failed_task_rejected(self, client, auth_headers, test_user_with_api_key, db_session):
+        """失败状态任务不可继续处理 → 400"""
+        from app.models.task import Task
+        upload_dir = settings.UPLOAD_DIR
+        fid = "fail_reuse_fid"
+        p = os.path.join(upload_dir, f"{fid}.mp4")
+        with open(p, "wb") as f:
+            f.write(b"\x00" * 100)
+
+        create_resp = client.post(
+            "/api/tasks",
+            headers=auth_headers,
+            json={"file_id": fid, "description": "会失败的任务", "original_filename": "fail.mp4"},
+        )
+        fail_task_id = create_resp.json()["task_id"]
+
+        task = db_session.query(Task).filter_by(task_id=fail_task_id).first()
+        task.status = "failed"
+        task.error_message = "处理异常"
+        db_session.commit()
+
+        resp = client.post(
+            f"/api/tasks/{fail_task_id}/reuse",
+            headers=auth_headers,
+            json={"description": "继续处理失败任务"},
+        )
+        assert resp.status_code == 400
+        assert "仅成功且含结果文件" in resp.json()["detail"]
+        os.remove(p)
+
+    @pytest.mark.asyncio
+    async def test_reuse_expired_result_returns_410(self, client, auth_headers, test_user_with_api_key, db_session):
+        """结果文件已被清理 → 410"""
+        task_id, _ = self._create_success_task_with_result(db_session, client, auth_headers)
+
+        # 模拟结果文件被清理
+        from app.models.task import Task
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        os.remove(task.result_path)
+        db_session.commit()
+
+        resp = client.post(
+            f"/api/tasks/{task_id}/reuse",
+            headers=auth_headers,
+            json={"description": "继续处理过期结果"},
+        )
+        assert resp.status_code == 410
+        assert "结果文件已过期" in resp.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_reuse_cross_user_blocked(self, client, auth_headers, db_session, test_user_with_api_key):
+        """跨用户复用旧任务 → 404"""
+        from app.models.task import Task
+        from app.models.user import User
+        from app.models.api_key import APIKey
+        from app.services.auth_service import create_token
+        from app.services.encryption_service import encrypt
+
+        # 创建另一个用户并配置 API Key
+        other_user = User(openid="other_openid_xyz", nickname="其他用户")
+        db_session.add(other_user)
+        db_session.commit()
+        db_session.refresh(other_user)
+        encrypted = encrypt("sk-other")
+        other_key = APIKey(user_id=other_user.id, encrypted_key=encrypted, service_mode="deepseek")
+        db_session.add(other_key)
+        db_session.commit()
+        other_token = create_token(other_user.openid, other_user.id)
+        other_headers = {"Authorization": f"Bearer {other_token}"}
+
+        # 在原用户下创建成功任务
+        task_id, _ = self._create_success_task_with_result(db_session, client, auth_headers)
+
+        # 用另一个用户的 token 发起 reuse
+        resp = client.post(
+            f"/api/tasks/{task_id}/reuse",
+            headers=other_headers,
+            json={"description": "跨用户继续处理"},
+        )
+        assert resp.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_get_task_returns_result_filename(self, client, auth_headers, test_user_with_api_key, db_session):
+        """GET 任务详情时返回 result_filename 字段（v1.2.4）"""
+        task_id, _ = self._create_success_task_with_result(db_session, client, auth_headers, result_filename="my_result.mp4")
+
+        resp = client.get(f"/api/tasks/{task_id}", headers=auth_headers)
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["result_filename"] == "my_result.mp4"
+
+    @pytest.mark.asyncio
+    async def test_reuse_nonexistent_task(self, client, auth_headers):
+        """不存在 taskId → 404"""
+        resp = client.post(
+            "/api/tasks/nonexistent_id/reuse",
+            headers=auth_headers,
+            json={"description": "不存在的任务"},
+        )
+        assert resp.status_code == 404
+        assert "任务不存在" in resp.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_reuse_missing_result_path(self, client, auth_headers, test_user_with_api_key, db_session):
+        """success 状态但 result_path 为空 → 400"""
+        from app.models.task import Task
+        upload_dir = settings.UPLOAD_DIR
+        fid = "no_result_path_fid"
+        p = os.path.join(upload_dir, f"{fid}.mp4")
+        with open(p, "wb") as f:
+            f.write(b"\x00" * 100)
+
+        create_resp = client.post(
+            "/api/tasks",
+            headers=auth_headers,
+            json={"file_id": fid, "description": "无结果路径任务", "original_filename": "no_result.mp4"},
+        )
+        task_id = create_resp.json()["task_id"]
+
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        task.status = "success"
+        task.result_path = None
+        db_session.commit()
+
+        resp = client.post(
+            f"/api/tasks/{task_id}/reuse",
+            headers=auth_headers,
+            json={"description": "无结果路径继续处理"},
+        )
+        assert resp.status_code == 400
+        assert "仅成功且含结果文件" in resp.json()["detail"]
+        os.remove(p)

@@ -26,6 +26,12 @@ class TaskStatusResponse(BaseModel):
     created_at: datetime | None = None
 
 
+class TaskReuseCreate(BaseModel):
+    """继续处理：复用旧任务结果文件创建新任务（v1.2.4 新增）"""
+    description: str
+    file_ids: list[str] | None = None   # 可选：继续处理后新增上传的文件
+
+
 class TaskDetailResponse(BaseModel):
     """任务详情响应（成功/失败）"""
     task_id: str
@@ -38,6 +44,7 @@ class TaskDetailResponse(BaseModel):
     error_message: str | None = None
     result_size: int | None = None
     result_ext: str | None = None
+    result_filename: str | None = None   # v1.2.4 新增：结果文件名（仅 basename）
     result_expired: bool = False
     created_at: datetime | None = None
     completed_at: datetime | None = None

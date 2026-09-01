@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import uuid
 from typing import cast
 
@@ -20,6 +21,7 @@ from app.schemas.task import (
     TaskListItem,
     TaskListResponse,
     TaskCreateResponse,
+    TaskReuseCreate,
 )
 from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.tasks import get_arq_pool
@@ -244,11 +246,87 @@ async def get_task(
         error_message=task.error_message,
         result_size=task.result_size,
         result_ext=_get_result_ext(task),
+        result_filename=os.path.basename(task.result_path) if task.result_path else None,   # v1.2.4
         result_expired=(task.status == "success" and task.result_path and not os.path.isfile(task.result_path)),
         created_at=task.created_at,
         completed_at=task.completed_at,
         files=_get_task_files(db, task),   # v1.2.0 新增
     )
+
+
+@router.post("/{task_id}/reuse", response_model=TaskCreateResponse, status_code=201)
+async def reuse_task(
+    task_id: str,
+    req: TaskReuseCreate,
+    user: User = Depends(require_agreement),
+    db: Session = Depends(get_db),
+):
+    """继续处理：把旧任务结果文件复制为输入，创建独立的新任务（v1.2.4）。"""
+    # 1. 校验旧任务
+    task = cast(Task | None, db.query(Task).filter_by(task_id=task_id).first())
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if task.user_id != user.id:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if task.status != "success" or not task.result_path:
+        raise HTTPException(status_code=400, detail="仅成功且含结果文件的任务可继续处理")
+    if not os.path.isfile(task.result_path):
+        raise HTTPException(status_code=410, detail="结果文件已过期，请重新处理")
+
+    # 2. 复制结果文件到 UPLOAD_DIR，生成唯一 file_id
+    result_ext = os.path.splitext(task.result_path)[1].lower()
+    base_file_id = uuid.uuid4().hex
+    base_filename = f"{base_file_id}{result_ext}"
+    base_input_path = os.path.join(settings.UPLOAD_DIR, base_filename)
+    shutil.copy2(task.result_path, base_input_path)
+    base_size = os.path.getsize(base_input_path)
+
+    # 3. 解析新增 file_ids（与 create_task 相同的存在性校验）
+    new_inputs: list[tuple[str, str, int]] = []
+    if req.file_ids:
+        for fid in req.file_ids:
+            matches = [f for f in os.listdir(settings.UPLOAD_DIR) if f.startswith(fid)]
+            if not matches:
+                raise HTTPException(status_code=400, detail=f"上传文件不存在或已过期: {fid}")
+            p = os.path.join(settings.UPLOAD_DIR, matches[0])
+            new_inputs.append((p, matches[0], os.path.getsize(p)))
+
+    # 4. 创建新任务（结果副本为主文件，即 seq 0）
+    new_task_id = uuid.uuid4().hex
+    new_task = Task(
+        user_id=user.id,
+        task_id=new_task_id,
+        original_filename=os.path.basename(task.result_path),
+        file_size=base_size,
+        input_path=base_input_path,
+        task_description=req.description,
+        status="pending",
+    )
+    db.add(new_task)
+    db.commit()
+    db.refresh(new_task)
+
+    # 5. 写入 task_files：结果副本 seq 0，新增文件从 seq 1 起
+    all_inputs = [(base_input_path, os.path.basename(task.result_path), base_size)] + new_inputs
+    all_file_ids = [base_file_id] + (req.file_ids or [])
+    for seq, (path, name, size) in enumerate(all_inputs):
+        db.add(TaskFile(
+            task_id=new_task.task_id,
+            file_id=all_file_ids[seq],
+            input_path=path,
+            original_filename=name,
+            file_size=size,
+            seq=seq,
+            kind=detect_kind(path),
+        ))
+    db.commit()
+
+    # 6. 入队 arq 异步任务
+    pool = await get_arq_pool()
+    if pool:
+        await pool.enqueue_job("process_media_task", new_task_id)
+
+    return TaskCreateResponse(task_id=new_task_id, status="pending")
 
 
 @router.delete("/{task_id}")
