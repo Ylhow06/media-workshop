@@ -243,6 +243,52 @@
   transform: scale(0.95);
 }
 
+/* ── v1.2.4 继续处理提示条 ── */
+.reuse-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin: 20rpx 20rpx 0;
+  padding: 16rpx 24rpx;
+  background: var(--primary-light);
+  border: 1rpx solid var(--primary-color);
+  border-radius: var(--radius-md);
+}
+
+/* 主文案区：可换行，标题固定完整显示 */
+.reuse-banner-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.reuse-banner-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--primary-color);
+  line-height: 1.4;
+}
+
+/* 文件名行：单行省略号，只截断文件名不影响主文案 */
+.reuse-banner-file {
+  font-size: 22rpx;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.reuse-banner-close {
+  flex-shrink: 0;
+  margin-left: 20rpx;
+  font-size: 24rpx;
+  color: var(--text-secondary);
+  padding: 4rpx 12rpx;
+}
+
 /* ── 提交按钮 ── */
 .submit-btn {
   margin: 30rpx 20rpx;
@@ -326,6 +372,14 @@
   display: flex;
   gap: 16rpx;
   align-self: flex-start;
+}
+
+/* v1.2.4：继续处理按钮 — 描边样式，与保存/转发/预览区分 */
+.result-continue-btn {
+  align-self: flex-start;
+  background: var(--primary-light);
+  color: var(--primary-color);
+  border: 1rpx solid var(--primary-color);
 }
 
 .result-download-btn {

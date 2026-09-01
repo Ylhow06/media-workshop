@@ -116,7 +116,16 @@ Page({
     });
   },
 
-  retryTask(e) {
+  // v1.2.4：历史记录继续处理 — 跳到首页并进入"基于结果继续处理"状态
+  continueProcess(e) {
+    const taskId = e.currentTarget.dataset.id;
+    const task = this.data.tasks.find(t => t.task_id === taskId);
+    if (!task) return;
+    // 通过全局数据传递继续处理上下文（switchTab 无法用 eventChannel）
+    app.globalData.pendingReuse = {
+      baseTaskId: task.task_id,
+      baseResultName: task.result_filename || '',
+    };
     wx.switchTab({ url: '/pages/index/index' });
   },
 

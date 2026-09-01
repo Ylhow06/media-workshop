@@ -202,6 +202,7 @@ async def list_tasks(
             file_size=t.file_size,
             result_size=t.result_size,
             result_ext=_get_result_ext(t),
+            result_filename=os.path.basename(t.result_path) if t.result_path else None,   # v1.2.4
             result_expired=(t.status == "success" and t.result_path and not os.path.isfile(t.result_path)),
             created_at=t.created_at,
         )

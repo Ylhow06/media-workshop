@@ -17,7 +17,12 @@ Page({
     statusText: '',
     resultInfo: '',
     resultExt: '',
+    resultExpired: false,      // v1.2.4：结果文件是否已过期
     errorMessage: '',
+    // v1.2.4：继续处理"基础文件上下文"（做法 Y：不加假本地路径）
+    baseTaskId: '',            // 旧任务 task_id（reuse 目标）
+    baseResultName: '',        // 结果文件名（用于展示"基于上次结果"提示）
+    canReuse: false,           // 是否处于"继续处理"状态（提交走 reuse）
     // v1.2.2：首页示例标签（精选 + 分类分组，来自 constants）
     featuredTags: constants.FEATURED_TAGS,
     tagGroups: constants.TAG_GROUPS,
@@ -286,12 +291,54 @@ Page({
   },
 
   checkCanSubmit() {
+    // v1.2.4：继续处理状态下结果文件在服务器端，files 可为空，有描述即可提交
+    if (this.data.canReuse) {
+      this.setData({ canSubmit: !!this.data.description.trim() });
+      return;
+    }
     this.setData({ canSubmit: this.data.files.length > 0 && !!this.data.description.trim() });
   },
 
   async submitTask() {
     this.stopAudio();                                     // 提交前停止试听
     this.setData({ processing: true, status: 'pending' });
+
+    // v1.2.4：继续处理状态 → 走 reuse 接口（结果文件在服务器端，无需上传结果本身）
+    if (this.data.canReuse && this.data.baseTaskId) {
+      const uploadedIds = [];   // 用户新增的本地文件 file_id
+      let taskCreated = false;
+      try {
+        // 1. 若用户新增了本地文件，串行上传拿 file_ids（排结果副本之后）
+        for (const f of this.data.files) {
+          const uploadRes = await this.uploadFile(f.path);
+          uploadedIds.push(uploadRes.file_id);
+        }
+        // 2. 调 reuse：结果文件副本 + 新增文件
+        const taskRes = await app.request('/api/tasks/' + this.data.baseTaskId + '/reuse', 'POST', {
+          description: this.data.description,
+          file_ids: uploadedIds,
+        });
+        taskCreated = true;
+        // 3. 新任务独立，重置继续处理上下文
+        this.setData({
+          taskId: taskRes.task_id,
+          status: 'pending',
+          canReuse: false,
+          baseTaskId: '',
+          baseResultName: '',
+        });
+        this.startPolling(taskRes.task_id);
+      } catch (e) {
+        // 任务未创建成功：清理已上传但未使用的文件，避免孤儿文件
+        if (!taskCreated && uploadedIds.length > 0) {
+          await this.cleanupUploadedFiles(uploadedIds);
+        }
+        this.setData({ processing: false, status: '' });
+        wx.showToast({ title: (e && e.detail) || '提交失败', icon: 'none' });
+      }
+      return;
+    }
+
     const uploadedIds = [];   // 本次已成功上传的 file_id
     let taskCreated = false;
     try {
@@ -318,6 +365,31 @@ Page({
       this.setData({ processing: false, status: '' });
       wx.showToast({ title: (e && e.detail) || '提交失败', icon: 'none' });
     }
+  },
+
+  // v1.2.4：点击「继续处理」— 清空描述/files，进入继续处理状态
+  continueProcess() {
+    this.stopAudio();
+    this.setData({
+      files: [],
+      description: '',
+      taskId: '',
+      status: '',
+      statusText: '',
+      resultInfo: '',
+      resultExt: '',
+      resultExpired: false,
+      errorMessage: '',
+      canReuse: true,          // 进入继续处理状态
+    });
+    this.checkCanSubmit();     // 更新按钮状态（描述已清空 → 禁用）
+    wx.pageScrollTo({ scrollTop: 0 });
+  },
+
+  // v1.2.4：放弃继续处理，回到普通提交状态
+  resetReuse() {
+    this.setData({ canReuse: false, baseTaskId: '', baseResultName: '' });
+    this.checkCanSubmit();
   },
 
   /** 删除已上传但任务未创建的文件（逐个忽略失败） */
@@ -361,10 +433,19 @@ Page({
         this.setData({ status: res.status, statusText: this.getStageText(res) });
         if (res.status === 'success') {
           clearInterval(this.pollTimer);
+          // v1.2.4：结果文件名 + 大小
+          const resultName = res.result_filename || '';
           this.setData({
             processing: false,
-            resultInfo: `结果大小: ${this.formatSize(res.result_size)}`,
-            resultExt: res.result_ext || ''
+            resultInfo: resultName
+              ? `结果文件: ${resultName}（${this.formatSize(res.result_size)}）`
+              : `结果大小: ${this.formatSize(res.result_size)}`,
+            resultExt: res.result_ext || '',
+            resultExpired: res.result_expired || false,
+            // v1.2.4：存"基础文件上下文"，供「继续处理」使用
+            baseTaskId: taskId,
+            baseResultName: resultName,
+            canReuse: false,
           });
         }
         if (res.status === 'failed') {
@@ -416,6 +497,33 @@ Page({
     if (!bytes || bytes === 0) return '0 B';
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  },
+
+  // v1.2.4：从历史记录跳转"继续处理"时，进入基于结果继续处理状态
+  onShow() {
+    const pending = app.globalData.pendingReuse;
+    if (pending && pending.baseTaskId) {
+      // 记下上下文后清除全局标记，避免重复进入
+      const ctx = { baseTaskId: pending.baseTaskId, baseResultName: pending.baseResultName || '' };
+      app.globalData.pendingReuse = null;
+      this.stopAudio();
+      this.setData({
+        files: [],
+        description: '',
+        taskId: '',
+        status: '',
+        statusText: '',
+        resultInfo: '',
+        resultExt: '',
+        resultExpired: false,
+        errorMessage: '',
+        canReuse: true,
+        baseTaskId: ctx.baseTaskId,
+        baseResultName: ctx.baseResultName,
+      });
+      this.checkCanSubmit();
+      wx.pageScrollTo({ scrollTop: 0 });
+    }
   },
 
   onHide() {

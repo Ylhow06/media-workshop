@@ -114,6 +114,14 @@
       </view>
       <text class="arrow">›</text>
     </view>
+    <!-- v1.2.4：版本更新记录入口 -->
+    <view class="menu-item" bindtap="openVersionHistory">
+      <view class="menu-item-left">
+        <text class="menu-icon">📋</text>
+        <text>版本更新记录</text>
+      </view>
+      <text class="arrow">›</text>
+    </view>
     <!-- 退出登录 — 仅登录后显示 -->
     <view class="menu-item logout-item" wx:if="{{isLoggedIn}}" bindtap="logout">
       <view class="menu-item-left">
@@ -130,7 +138,7 @@
     <text class="footer-divider">|</text>
     <text bindtap="goPrivacy">《隐私协议》</text>
   </view>
-  <text class="footer-version">v1.2.3</text>
+  <text class="footer-version">v1.2.4</text>
 
   <!-- 关于我们弹窗 -->
   <view class="about-overlay" wx:if="{{showAbout}}" bindtap="closeAbout">
@@ -142,6 +150,25 @@
       </view>
       <button class="about-feedback-btn" open-type="contact">💬 意见反馈</button>
       <view class="about-close" bindtap="closeAbout">关闭</view>
+    </view>
+  </view>
+
+  <!-- v1.2.4：版本更新记录半屏弹窗 -->
+  <view class="version-overlay" wx:if="{{showVersionHistory}}" bindtap="closeVersionHistory">
+    <view class="version-sheet" catchtap="">
+      <view class="version-header">
+        <text class="version-title">版本更新记录</text>
+        <text class="version-close" bindtap="closeVersionHistory">✕</text>
+      </view>
+      <scroll-view class="version-body" scroll-y>
+        <view class="version-item" wx:for="{{versionHistory}}" wx:key="version">
+          <text class="version-num">{{item.version}}</text>
+          <view class="version-features">
+            <text class="version-feature" wx:for="{{item.features}}" wx:key="*this" wx:for-item="feat">· {{feat}}</text>
+          </view>
+          <text class="version-date">{{item.date}}</text>
+        </view>
+      </scroll-view>
     </view>
   </view>
 

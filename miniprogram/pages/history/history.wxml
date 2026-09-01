@@ -42,6 +42,11 @@
           <text class="detail-label">源文件大小</text>
           <text class="detail-value">{{item._detail.totalSizeText || item.fileSizeText}}</text>
         </view>
+        <!-- v1.2.4：结果文件名（成功任务） -->
+        <view class="detail-row" wx:if="{{item.status === 'success'}}">
+          <text class="detail-label">结果文件名</text>
+          <text class="detail-value">{{item._detail.result_filename || item.result_filename || '—'}}</text>
+        </view>
         <!-- 输入文件列表（多文件任务；单文件也展示便于核对） -->
         <view class="detail-row" wx:if="{{item._detail.files && item._detail.files.length > 0}}">
           <text class="detail-label">输入文件</text>
@@ -63,10 +68,11 @@
         </view>
         <view class="detail-actions">
           <view class="left-actions">
+            <!-- v1.2.4：历史记录继续处理（仅成功且结果未过期） -->
             <button wx:if="{{item.status === 'success' && !item.result_expired}}" size="mini" type="primary" bindtap="downloadFile" data-id="{{item.task_id}}">保存/转发</button>
+            <button wx:if="{{item.status === 'success' && !item.result_expired}}" size="mini" bindtap="continueProcess" data-id="{{item.task_id}}">继续处理</button>
             <button wx:if="{{item.status === 'success' && !item.result_expired}}" size="mini" bindtap="previewFile" data-id="{{item.task_id}}">预览</button>
             <text wx:if="{{item.status === 'success' && item.result_expired}}" class="expired-tip">文件已被清理</text>
-            <button wx:if="{{item.status === 'failed'}}" size="mini" bindtap="retryTask" data-id="{{item.task_id}}">重试</button>
           </view>
           <view class="right-actions">
             <button wx:if="{{item.status === 'success' || item.status === 'failed'}}" size="mini" type="warn" bindtap="deleteTask" data-id="{{item.task_id}}">删除</button>

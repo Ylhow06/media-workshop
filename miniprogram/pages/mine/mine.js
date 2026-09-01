@@ -1,5 +1,6 @@
 // pages/mine/mine.js
 const app = getApp();
+const constants = require('../../utils/constants');
 
 Page({
   data: {
@@ -16,6 +17,9 @@ Page({
     togglingService: false,
     clearingKey: false,
     showAbout: false,
+    // v1.2.4：版本更新记录弹窗
+    showVersionHistory: false,
+    versionHistory: constants.VERSION_HISTORY,
     // 协议弹窗
     showAgreement: false,
     checkedUser: false,
@@ -230,6 +234,10 @@ Page({
   goHelp() { wx.navigateTo({ url: '/pages/help/help' }); },
   goAbout() { this.setData({ showAbout: true }); },
   closeAbout() { this.setData({ showAbout: false }); },
+
+  // v1.2.4：版本更新记录弹窗
+  openVersionHistory() { this.setData({ showVersionHistory: true }); },
+  closeVersionHistory() { this.setData({ showVersionHistory: false }); },
   goAgreement() { wx.navigateTo({ url: '/pages/agreement/agreement?type=user' }); },
   goPrivacy() { wx.navigateTo({ url: '/pages/agreement/agreement?type=privacy' }); },
 

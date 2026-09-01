@@ -74,6 +74,15 @@
     </scroll-view>
   </view>
 
+  <!-- v1.2.4：继续处理状态提示条 -->
+  <view class="reuse-banner" wx:if="{{canReuse}}">
+    <view class="reuse-banner-main">
+      <text class="reuse-banner-title">基于结果继续处理</text>
+      <text class="reuse-banner-file">{{baseResultName || '（无文件名）'}}</text>
+    </view>
+    <text class="reuse-banner-close" catchtap="resetReuse">放弃</text>
+  </view>
+
   <!-- 提交按钮 -->
   <button
     class="submit-btn"
@@ -82,7 +91,7 @@
     loading="{{processing}}"
     bindtap="submitTask"
   >
-    {{processing ? 'AI正在分析任务...' : '开始处理'}}
+    {{processing ? 'AI正在分析任务...' : (canReuse ? '基于结果继续处理' : '开始处理')}}
   </button>
 
   <!-- 任务状态 -->
@@ -95,7 +104,9 @@
     <view class="result-box" wx:if="{{status === 'success'}}">
       <text class="result-info">{{resultInfo}}</text>
       <view class="result-actions">
+        <!-- v1.2.4：继续处理（仅结果文件未过期时显示） -->
         <button class="result-download-btn" size="mini" type="primary" bindtap="downloadResult">保存/转发</button>
+        <button class="result-continue-btn" size="mini" wx:if="{{!resultExpired}}" bindtap="continueProcess">继续处理</button>
         <button size="mini" bindtap="previewFile">预览</button>
       </view>
     </view>

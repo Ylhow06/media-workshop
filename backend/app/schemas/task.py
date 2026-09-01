@@ -61,6 +61,7 @@ class TaskListItem(BaseModel):
     file_size: int | None = None
     result_size: int | None = None
     result_ext: str | None = None
+    result_filename: str | None = None   # v1.2.4 新增：结果文件名（仅 basename）
     result_expired: bool = False
     created_at: datetime | None = None
 
