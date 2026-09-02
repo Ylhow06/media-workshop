@@ -1,0 +1,38 @@
+# 平台内置 AI 模型配置（providers.yaml）
+#
+# v1.3 起由平台统一接入模型，用户在"我的"页选择，替换旧的"用户自填 API Key"。
+# 加载器：app/services/provider_config.py（启动时 pydantic 校验 + fail-fast）。
+#
+# 字段说明：
+#   name            展示名（供前端/日志）
+#   provider_id     唯一标识，按此路由 base_url/model_name/api_key
+#   base_url        OpenAI 兼容接口根地址，可用 ${VAR} 引用环境变量
+#   api_key         平台自持 Key，用 ${VAR} 引用环境变量（禁止明文入库/提交）
+#   model_name      接口模型名
+#   credit_multiplier 积分倍率（token→积分换算系数）
+#   is_free         免费模型（true 时不消耗积分）
+#   is_default      是否默认模型（有且仅有一个为 true）
+#   enabled         是否启用（至少一个 true）
+#
+# 占位符规则：值形如 ${VAR} 时在启动时解析环境变量；变量缺失且该条目 enabled
+# 则 fail-fast（拒启）。非 ${} 形式视为字面量直接使用。
+providers:
+  - name: "Agnes 免费模型"
+    provider_id: "agnes"
+    base_url: "${AGNES_BASE_URL}"
+    api_key: "${AGNES_API_KEY}"
+    model_name: "agnes-2.5-flash"
+    credit_multiplier: 0.0
+    is_free: true
+    is_default: true
+    enabled: true
+
+  - name: "DeepSeek"
+    provider_id: "deepseek"
+    base_url: "${DEEPSEEK_BASE_URL}"
+    api_key: "${DEEPSEEK_API_KEY}"
+    model_name: "deepseek-chat"
+    credit_multiplier: 1.0
+    is_free: false
+    is_default: false
+    enabled: true

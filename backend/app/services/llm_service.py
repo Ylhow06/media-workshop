@@ -1,0 +1,106 @@
+"""通用低层 OpenAI 兼容调用服务（v1.3）。
+
+抽象边界（开发文档 §二.2.2）：本模块**只负责低层 /chat/completions 调用**，
+按 provider_id 从 provider_config 取 base_url/model_name/api_key，不做任何业务逻辑：
+- 不组装业务 user message（文件列表+描述）
+- 不解析 tool_calls 为 (operation, params)
+- 不处理计费 / 积分 / 降级
+
+上层模块（planner：plan 拆解 / 预检澄清 / 纠错 replan）复用本调用，各自处理业务语义。
+
+对外唯一入口：chat_completions(provider_id, messages, tools=None) -> LLMResult
+  LLMResult.tool_calls: 接口返回的原始 tool_calls 列表（可能为空）
+  LLMResult.usage:      dict(prompt_tokens, completion_tokens, total_tokens) | None
+                        （模型不返回 usage 时置 None，上层按免费处理）
+  LLMResult.message:    message.content 文本（无 tool_call 时可能含"暂不支持"之类）
+"""
+
+from dataclasses import dataclass, field
+
+import httpx
+
+from app.services.provider_config import providers_config
+
+# 单次请求超时（与原 deepseek/agnes service 一致）
+_REQUEST_TIMEOUT = 30.0
+
+
+@dataclass
+class LLMResult:
+    """一次 chat/completions 的低层结果"""
+
+    tool_calls: list = field(default_factory=list)   # 原始 tool_calls
+    usage: dict | None = None                        # {prompt_tokens, completion_tokens, total_tokens}
+    message: str | None = None                       # content 文本
+
+
+def _resolve_provider(provider_id: str):
+    """按 provider_id 取启用的 ProviderSpec。
+
+    Raises:
+        ValueError: provider 不存在或未启用（由上层决定降级默认免费）
+    """
+    spec = providers_config.get_provider(provider_id)
+    if spec is None:
+        raise ValueError(f"AI 模型 provider 不存在: {provider_id}")
+    if not spec.enabled:
+        raise ValueError(f"AI 模型 provider 已停用: {provider_id}")
+    if not spec.api_key.strip():
+        raise ValueError(f"AI 模型 provider 未配置可用 Key: {provider_id}")
+    return spec
+
+
+async def chat_completions(
+    provider_id: str,
+    messages: list[dict],
+    tools: list[dict] | None = None,
+    tool_choice: str = "auto",
+) -> LLMResult:
+    """调用 OpenAI 兼容 /chat/completions，按 provider_id 路由。
+
+    Args:
+        provider_id: 平台内置模型的唯一标识（providers.yaml 的 provider_id）
+        messages: OpenAI messages 列表（上层组装 system/user 等）
+        tools: OpenAI tools 定义（可选；需 function calling 时传入）
+        tool_choice: "auto" | "none" | {"type": "function", ...}
+
+    Returns:
+        LLMResult(tool_calls, usage, message)
+
+    Raises:
+        ValueError: provider 不存在 / 未启用 / 无可用 Key
+        httpx.TimeoutException / httpx.HTTPStatusError: 接口调用失败（上层重试）
+    """
+    spec = _resolve_provider(provider_id)
+    base_url = spec.base_url.rstrip("/")
+    url = f"{base_url}/chat/completions"
+
+    payload: dict = {
+        "model": spec.model_name,
+        "messages": messages,
+    }
+    if tools:
+        payload["tools"] = tools
+        payload["tool_choice"] = tool_choice
+
+    async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
+        response = await client.post(
+            url,
+            headers={
+                "Authorization": f"Bearer {spec.api_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+        )
+        response.raise_for_status()
+        data = response.json()
+
+    # 透出 tool_calls / usage / message（不在此做业务解析）
+    result = LLMResult()
+    if "choices" in data and len(data["choices"]) > 0:
+        choice = data["choices"][0]
+        msg = choice.get("message", {})
+        result.tool_calls = msg.get("tool_calls", []) or []
+        result.message = msg.get("content")
+    result.usage = data.get("usage")  # 无 usage 时置 None（上层按免费处理）
+    return result

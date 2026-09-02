@@ -22,8 +22,11 @@ os.environ.setdefault("FFMPEG_TIMEOUT_SECONDS", "300")
 os.environ.setdefault("FFMPEG_CONCURRENCY", "1")
 os.environ.setdefault("TASK_POLL_MAX_SECONDS", "300")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379")
-os.environ.setdefault("AGNES_API_KEY", "")
+# v1.3：平台内置模型配置（provider_config 启动加载 providers.yaml 需解析这些占位符）
+os.environ.setdefault("AGNES_API_KEY", "sk-test-agnes-key")
 os.environ.setdefault("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1")
+os.environ.setdefault("DEEPSEEK_API_KEY", "sk-test-deepseek-key")
+os.environ.setdefault("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 # v1.2.0：指向测试用的 YAML（由 test_operation_config.py 的 fixture 覆盖）
 os.environ.setdefault("FFMPEG_OPS_YAML", "./app/config/operations.yaml")
 os.environ.setdefault("MAX_IMAGE_SIZE_MB", "10")

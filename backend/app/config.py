@@ -70,6 +70,12 @@ class Settings:
     # v1.2.3 新增：字幕文件上传大小限制（字幕为纯文本，默认 2MB）
     MAX_SUBTITLE_SIZE_MB: int = int(os.getenv("MAX_SUBTITLE_SIZE_MB", "2"))
 
+    # v1.3 新增：平台内置模型配置 YAML 路径（同 operations.yaml 目录）
+    PROVIDERS_YAML: str = os.getenv(
+        "PROVIDERS_YAML",
+        os.path.join(os.path.dirname(__file__), "config", "providers.yaml"),
+    )
+
     @property
     def has_agnes_key(self) -> bool:
         return bool(self.AGNES_API_KEY.strip())
