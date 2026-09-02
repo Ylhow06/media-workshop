@@ -199,12 +199,12 @@ async def process_media_task(ctx, task_id: str):
             task.current_step = done + 1
             db.commit()
 
-            # 6a. build 命令
+            # 6a. build 命令序列（单个操作可展开为多条命令，如分段倒放）
             try:
                 # 中间步输出命名 {task_id}_step{N}；最后一步用 task_id（=最终结果）
                 is_last = len(pending) == 1
                 step_prefix = task.task_id if is_last else f"{task.task_id}_step{done + 1}"
-                cmd, output_path, step_temp = await build_ffmpeg_command(
+                commands, output_path, step_temp = await build_ffmpeg_command(
                     chain_inputs, settings.RESULT_DIR, step_prefix,
                     operation, params,
                 )
@@ -225,22 +225,28 @@ async def process_media_task(ctx, task_id: str):
                 pending = new_pending
                 continue
 
-            task.ffmpeg_command = " ".join(cmd)
+            # 记录本步全部命令（展示）
+            task.ffmpeg_command = " && ".join(" ".join(c) for c in commands)
             db.commit()
 
-            # 6b. 执行 ffmpeg（瞬时失败确定性重试 1 次）
-            success, err = await run_ffmpeg(cmd)
-            if not success:
-                success, err = await run_ffmpeg(cmd)
-            if not success:
-                # 仍失败 → replan 该步
+            # 6b. 逐条执行命令（瞬时失败确定性重试 1 次；任一条失败则该步失败→replan）
+            step_err: str | None = None
+            for c in commands:
+                ok, err = await run_ffmpeg(c)
+                if not ok:
+                    ok, err = await run_ffmpeg(c)   # 瞬时重试 1 次
+                if not ok:
+                    step_err = err or "文件处理失败"
+                    break
+            if step_err is not None:
+                # 该步失败 → replan
                 if replan_count >= MAX_REPLAN_COUNT:
-                    _fail_task(db, task, err or "文件处理失败")
+                    _fail_task(db, task, step_err)
                     _cleanup_inputs(input_paths, temp_files + intermediate)
                     return
                 replan_count += 1
                 new_pending = await _try_replan(
-                    db, task, provider_id, pending, 0, operation, err or "ffmpeg 执行失败",
+                    db, task, provider_id, pending, 0, operation, step_err,
                     input_paths, temp_files, intermediate,
                 )
                 if new_pending is None:

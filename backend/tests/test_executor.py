@@ -104,7 +104,7 @@ class TestExecutorLoop:
             out = f"{output_dir}/{prefix}.mp4"
             _touch(out)
             captured.append((input_paths, prefix, operation, out))
-            return ["ffmpeg", "-y", "-i", input_paths[0], out], out, []
+            return [["ffmpeg", "-y", "-i", input_paths[0], out]], out, []
 
         with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
@@ -140,7 +140,7 @@ class TestExecutorLoop:
                 raise ValueError("不支持的操作类型")
             out = f"{output_dir}/{prefix}.mp4"
             _touch(out)
-            return ["ffmpeg", "-y", "-i", input_paths[0], out], out, []
+            return [["ffmpeg", "-y", "-i", input_paths[0], out]], out, []
 
         with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
@@ -170,10 +170,10 @@ class TestExecutorLoop:
         assert task.status == "failed"
 
     async def _mock_build(self, input_paths, output_dir, prefix, operation, params):
-        """默认 build mock：touch 输出文件，返回单命令"""
+        """默认 build mock：touch 输出文件，返回单命令序列（commands 嵌套一层）"""
         out = f"{output_dir}/{prefix}.mp4"
         _touch(out)
-        return ["ffmpeg", "-y", "-i", input_paths[0], out], out, []
+        return [["ffmpeg", "-y", "-i", input_paths[0], out]], out, []
 
 
 class TestProviderResolution:

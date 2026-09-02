@@ -12,6 +12,7 @@ v1.2.0 架构变更：
 import asyncio
 import json
 import logging
+import math
 import os
 import uuid
 from fractions import Fraction
@@ -404,34 +405,125 @@ async def _build_crop(input_paths: list[str], output_path: str, params: dict) ->
 
 # ── v1.1.1 新增 ──
 
-async def _build_reverse(input_paths: list[str], output_path: str, _params: dict) -> list[str]:
-    """倒放：视频画面与声音同时倒放；无音轨视频仅倒画面；纯音频仅倒声音。
+async def _build_reverse(input_paths: list[str], output_path: str, _params: dict):
+    """倒放：音频整段 areverse；视频按时长自动选「整段」或「自动分段倒放」。
 
     reverse 滤镜需将整段视频解码缓存到内存，内存占用与时长正相关。
-    音频使用 areverse 滤镜，内存占用极小，不限制时长。
+    视频时长 <= REVERSE_SEGMENT_SECONDS 时整段 reverse（单命令）；
+    > 阈值时自动分段倒放（切分→逐段 reverse→concat 命令序列，见
+    _build_reverse_segmented）。音频使用 areverse 滤镜，内存极小，不限制时长。
+
+    Returns:
+        单命令时返回 list[str]；分段倒放返回 (commands, temp_files)。
     """
     is_audio = detect_kind(input_paths[0]) == "audio"
-    info = await ffprobe(input_paths[0])
+    inp = input_paths[0]
+    if is_audio:
+        return ["ffmpeg", "-y", "-i", inp, "-af", "areverse", output_path]
+
+    info = await ffprobe(inp)
     duration = info.get("duration", 0)
-    if not is_audio and duration > settings.REVERSE_MAX_DURATION_SECONDS:
-        limit_min = settings.REVERSE_MAX_DURATION_SECONDS / 60
-        raise ValueError(
-            f"倒放暂不支持超过 {limit_min:g} 分钟的文件，请先用裁剪功能截取更短的片段"
+    # 分段倒放：整体时长超单段阈值（整体无上限）
+    if duration > settings.REVERSE_SEGMENT_SECONDS:
+        return await _build_reverse_segmented(
+            inp, output_path, duration, has_audio=bool(info.get("has_audio"))
         )
 
-    inp = input_paths[0]
+    # 整段 reverse（单命令）：画面与声音同时倒放 / 无音轨仅倒画面
     cmd = ["ffmpeg", "-y", "-i", inp]
-    if not is_audio:
-        if info.get("has_audio"):
-            cmd += ["-filter_complex", "[0:v]reverse[v];[0:a]areverse[a]",
-                    "-map", "[v]", "-map", "[a]",
-                    "-c:v", "libx264", "-c:a", "aac"]
-        else:
-            cmd += ["-vf", "reverse", "-c:v", "libx264"]
+    if info.get("has_audio"):
+        cmd += ["-filter_complex", "[0:v]reverse[v];[0:a]areverse[a]",
+                "-map", "[v]", "-map", "[a]",
+                "-c:v", "libx264", "-c:a", "aac"]
     else:
-        cmd += ["-af", "areverse"]
+        cmd += ["-vf", "reverse", "-c:v", "libx264"]
     cmd.append(output_path)
     return cmd
+
+
+async def _build_reverse_segmented(
+    inp: str, output_path: str, duration: float, has_audio: bool,
+):
+    """长视频自动分段倒放（内存友好），返回命令序列 + 中间文件。
+
+    策略（方案A：分两路合成，保证音画同步、时长一致）：
+      1. 逐段画面倒放：对原视频从 start_i 起截取 <=SEGMENT 秒并用 reverse 倒画面，
+         输出无声段 rseg_i（单步完成切分+倒放，段长受限内存可控）
+      2. 倒序 concat：将 rseg_N..rseg_1 统一重编码拼成倒放的无声视频 silent
+      3. 音频整段 areverse（内存极小）输出 audio_rev
+      4. 合并倒放无声视频 + 倒放音频 → 最终 output_path
+
+    无音轨视频仅走 1+2，命令 2 直接输出到 output_path。
+
+    Returns:
+        (commands: list[list[str]], temp_files: list[str])
+    """
+    seg = settings.REVERSE_SEGMENT_SECONDS
+    num = max(1, math.ceil(duration / seg))
+    prefix_root = os.path.splitext(output_path)[0]  # /.../{task_id}
+    directory = os.path.dirname(output_path) or "."
+
+    commands: list[list[str]] = []
+    temp_files: list[str] = []
+
+    # 1. 逐段画面倒放（无声）
+    rsegs: list[str] = []
+    for i in range(1, num + 1):
+        start = (i - 1) * seg
+        rseg_path = f"{prefix_root}_rseg{i}.mp4"
+        rsegs.append(rseg_path)
+        temp_files.append(rseg_path)
+        commands.append([
+            "ffmpeg", "-y",
+            "-ss", f"{start}",
+            "-i", inp,
+            "-t", f"{seg}",
+            "-vf", "reverse",
+            "-an",
+            "-c:v", "libx264", "-crf", "18", "-preset", "fast",
+            rseg_path,
+        ])
+
+    # 2. 倒序 concat 拼成倒放无声视频（无音轨时即最终结果）
+    concat_list = os.path.join(directory, f"{prefix_root.rsplit(os.sep, 1)[-1]}_concat.txt")
+    with open(concat_list, "w", encoding="utf-8") as f:
+        for rp in reversed(rsegs):
+            f.write(f"file '{rp}'\n")
+    temp_files.append(concat_list)
+
+    if has_audio:
+        silent_path = f"{prefix_root}_silent.mp4"
+        temp_files.append(silent_path)
+        commands.append([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
+            "-an", "-c:v", "libx264", "-crf", "18", "-preset", "fast",
+            silent_path,
+        ])
+        # 3. 音频整段 areverse
+        audio_rev = f"{prefix_root}_audio_rev.m4a"
+        temp_files.append(audio_rev)
+        commands.append([
+            "ffmpeg", "-y", "-i", inp,
+            "-af", "areverse", "-vn", "-c:a", "aac",
+            audio_rev,
+        ])
+        # 4. 合并倒放无声视频 + 倒放音频 → 最终 output_path
+        commands.append([
+            "ffmpeg", "-y",
+            "-i", silent_path, "-i", audio_rev,
+            "-map", "0:v", "-map", "1:a",
+            "-c:v", "copy", "-c:a", "aac",
+            output_path,
+        ])
+    else:
+        # 无音轨：concat 直接输出到最终结果
+        commands.append([
+            "ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", concat_list,
+            "-c:v", "libx264", "-crf", "18", "-preset", "fast",
+            output_path,
+        ])
+
+    return commands, temp_files
 
 
 # ── v1.2.0 新增：多文件操作 ──
@@ -816,8 +908,8 @@ if _missing_builders:
 async def build_ffmpeg_command(
     input_paths: list[str], output_dir: str, task_id: str,
     operation: str, params: dict,
-) -> tuple[list[str], str, list[str]]:
-    """拼装 FFmpeg 命令。
+) -> tuple[list[list[str]], str, list[str]]:
+    """拼装 FFmpeg 命令序列（v1.3/阶段4：支持单操作展开多命令，如分段倒放）。
 
     Args:
         input_paths: 输入文件路径列表（顺序 = 上传顺序 = file_indices 引用基准）
@@ -827,8 +919,11 @@ async def build_ffmpeg_command(
         params: AI 返回的结构化参数字典
 
     Returns:
-        (cmd, output_path, temp_files)
-        temp_files: 本次拼装产生的临时文件（concat 列表、水印 PNG 等），
+        (commands, output_path, temp_files)
+        commands: 需依次执行的命令列表，每条是 list[str]（单操作通常 1 条；
+                  分段倒放会展开为切分/逐段reverse/concat 等多条）
+        output_path: 最后一条命令的最终输出文件（= 本操作结果）
+        temp_files: 本次拼装产生的临时文件（concat 列表、水印 PNG、分段中间段等），
                     由调用方在任务结束后统一清理；无临时文件时为空列表
 
     Raises:
@@ -861,12 +956,20 @@ async def build_ffmpeg_command(
     result = await builder(input_paths, output_path, params) if asyncio.iscoroutinefunction(builder) \
         else builder(input_paths, output_path, params)
 
-    # 兼容 (cmd,) 与 (cmd, temp_files) 两种返回
+    # 兼容多种 builder 返回：
+    #   cmd (list[str]) 单命令
+    #   (cmd, temp_files)                    单命令 + 临时文件
+    #   (commands: list[list[str]], temp_files)  多命令 + 临时文件（分段倒放）
     if isinstance(result, tuple):
-        cmd, temp_files = result[0], list(result[1]) if len(result) > 1 else []
+        first, temp_files = result[0], list(result[1]) if len(result) > 1 else []
     else:
-        cmd, temp_files = result, []
-    return cmd, output_path, temp_files
+        first, temp_files = result, []
+    # 区分「单条命令」(元素为 str) 与「多命令序列」(元素为 list)
+    if first and isinstance(first[0], list):
+        commands: list[list[str]] = first
+    else:
+        commands = [first]
+    return commands, output_path, temp_files
 
 
 # ═══════════════════════════════════════════════════════════════════════════

@@ -13,10 +13,19 @@ import pytest
 from unittest.mock import patch, AsyncMock, MagicMock
 
 from app.config import settings
+import app.services.ffmpeg_service as _fs
 from app.services.ffmpeg_service import (
-    build_ffmpeg_command, run_ffmpeg, detect_kind, _validate_inputs,
+    run_ffmpeg, detect_kind, _validate_inputs,
     _resolve_file_indices, ops_config,
 )
+
+
+# v1.3/阶段4：build_ffmpeg_command 升级为返回命令序列 (commands, output_path, temp_files)。
+# 既有测试按"单命令"解构断言 cmd，这里用返回 commands[0] 的兼容 wrapper 保持它们不变；
+# 需验证多命令（分段倒放）的专项测试直接调 _fs.build_ffmpeg_command。
+async def build_ffmpeg_command(*args, **kwargs):
+    commands, output_path, temp_files = await _fs.build_ffmpeg_command(*args, **kwargs)
+    return commands[0], output_path, temp_files
 
 
 # ═══════════════════════ 夹具 ═══════════════════════════════════════════
@@ -258,15 +267,49 @@ class TestReverse:
         assert out.endswith(".mp3")
 
     @pytest.mark.asyncio
-    async def test_reverse_over_duration_limit(self, ffmpeg_dirs):
+    async def test_reverse_segmented_over_threshold_with_audio(self, ffmpeg_dirs):
+        """长视频（>SEGMENT 阈值）有音轨 → 自动分段倒放命令序列（不再拒倒）"""
+        import math
         upload_dir, result_dir, test_input = ffmpeg_dirs
         with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
             mock_probe.return_value = {"duration": 120.0, "has_audio": True}
-            with pytest.raises(ValueError, match="倒放暂不支持"):
-                await build_ffmpeg_command(
-                    [test_input], result_dir, self.TASK_ID,
-                    "reverse", {},
-                )
+            # 直接调用真实 build（多命令），不走单命令 wrapper
+            commands, out, temp_files = await _fs.build_ffmpeg_command(
+                [test_input], result_dir, self.TASK_ID,
+                "reverse", {},
+            )
+        seg = settings.REVERSE_SEGMENT_SECONDS
+        seg_count = math.ceil(120 / seg)  # ceil(120/45)=3
+        # 命令数 = 段数(逐段画面reverse) + 1 concat(silent) + 1 音频areverse + 1 合并
+        assert len(commands) == seg_count + 3
+        # 首条：无声段画面 reverse
+        assert "reverse" in commands[0] and "-an" in commands[0]
+        joined = " ".join(" ".join(c) for c in commands)
+        assert "areverse" in joined
+        assert out.endswith(".mp4")
+        # 中间段文件与 concat 列表归 temp_files
+        assert any(tf.endswith(f"_rseg1.mp4") for tf in temp_files)
+        assert any(tf.endswith(".txt") for tf in temp_files)
+
+    @pytest.mark.asyncio
+    async def test_reverse_segmented_over_threshold_no_audio(self, ffmpeg_dirs):
+        """长视频（>SEGMENT）无音轨 → 分段 + concat 直接输出，无音频命令"""
+        import math
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"duration": 100.0, "has_audio": False}
+            commands, out, temp_files = await _fs.build_ffmpeg_command(
+                [test_input], result_dir, self.TASK_ID,
+                "reverse", {},
+            )
+        seg = settings.REVERSE_SEGMENT_SECONDS
+        seg_count = math.ceil(100 / seg)  # ceil(100/45)=3
+        # 命令数 = 段数 + 1 concat(直接输出最终结果)
+        assert len(commands) == seg_count + 1
+        joined = " ".join(" ".join(c) for c in commands)
+        assert "areverse" not in joined
+        # 末条 concat 直接输出最终结果
+        assert out in commands[-1]
 
 
 # ═══════════════════════ v1.1.2 音频裁剪测试 ═══════════════════════════
