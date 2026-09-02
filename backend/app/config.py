@@ -76,6 +76,18 @@ class Settings:
         os.path.join(os.path.dirname(__file__), "config", "providers.yaml"),
     )
 
+    # v1.3 新增：积分体系默认值（可配置，协议 V4 声明以平台配置为准）
+    # 签到每日发放积分
+    CHECKIN_DAILY_CREDITS: int = int(os.getenv("CHECKIN_DAILY_CREDITS", "10"))
+    # token→积分换算基准：每 CREDIT_TOKEN_BASE 个 token 折算 1 积分（向下取整）
+    CREDIT_TOKEN_BASE: int = int(os.getenv("CREDIT_TOKEN_BASE", "1000"))
+    # 最小积分单位（不足该单位不扣；积分均为整数）
+    CREDIT_MIN_UNIT: int = int(os.getenv("CREDIT_MIN_UNIT", "1"))
+    # 降级余额阈值：余额 <= 该值时，付费模型调用降级为免费模型
+    CREDIT_DOWNGRADE_THRESHOLD: int = int(os.getenv("CREDIT_DOWNGRADE_THRESHOLD", "0"))
+    # 新用户所选模型的默认 provider_id（指向 providers.yaml 的默认免费模型）
+    DEFAULT_PROVIDER_ID: str = os.getenv("DEFAULT_PROVIDER_ID", "agnes")
+
     @property
     def has_agnes_key(self) -> bool:
         return bool(self.AGNES_API_KEY.strip())

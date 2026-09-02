@@ -42,6 +42,8 @@ from app.models.api_key import APIKey
 from app.models.task import Task
 from app.models.agreement import Agreement
 from app.models.task_file import TaskFile  # v1.2.0：确保 Base.metadata 包含 task_files 表
+from app.models.checkin import Checkin        # v1.3：签到记录表
+from app.models.credit_transaction import CreditTransaction  # v1.3：积分流水表
 from app.services.auth_service import create_token
 
 # 创建测试引擎（SQLite 内存数据库，单连接保持表存活）
@@ -75,6 +77,8 @@ def setup_db():
     from app.models.task import Task        # noqa: F401
     from app.models.agreement import Agreement  # noqa: F401
     from app.models.task_file import TaskFile  # noqa: F401
+    from app.models.checkin import Checkin          # noqa: F401
+    from app.models.credit_transaction import CreditTransaction  # noqa: F401
     Base.metadata.create_all(bind=test_engine)
     yield
     Base.metadata.drop_all(bind=test_engine)
