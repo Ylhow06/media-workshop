@@ -1,394 +1,324 @@
-"""AI 服务共享层：操作工具定义、系统提示词、响应解析。
+"""AI 服务共享层：8 个通用操作工具、系统提示词、响应解析。
 
-所有 OpenAI 兼容模型（DeepSeek、Agnes 等）共用同一套工具定义和提示词。
-加新操作工具只需修改此处，无需改动各模型的服务文件。
+v1.3（阶段5）：AI 可见 tool 从 23 个细粒度合并为 8 个通用 tool
+(codec/timeline/transform/overlay/audio_effect/video_enhance/combine/audio_track)。
+每个 tool 用 action 枚举区分子操作。AI 返回「tool + action + params」后，
+由 planner 经 tool_mapping.resolve 映射回底层 operation 再落库执行。
+
+执行层（ffmpeg_service 的 23 个 builder）保持不变。旧 deepseek/agnes service
+（阶段10删除前）仍 import 本文件的 parse_tool_call / TOOLS / SYSTEM_PROMPT，
+故保留这些导出以兼容。
+
+输入/输出索引约定（与执行层一致）：
+- 所有 file_indices / video_index / audio_index / image_index / subtitle_index
+  均基于上传文件顺序（0 起），与用户消息里"i: 文件名"的行号一致。
 """
 
 import json
 
 
-# ── 操作工具定义（18 个独立工具）──
+# ═══════════════════ 通用操作工具（8 个） ═══════════════════════
 TOOLS = [
-    # ── v1.0.0 保留 ──
     {
         "type": "function",
         "function": {
-            "name": "convert_format",
-            "description": "将音视频文件转换为指定格式。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "output_format": {
-                        "type": "string",
-                        "enum": ["mp3", "mp4", "avi", "mov", "wav", "aac", "flac", "mkv", "ogg"],
-                        "description": "目标格式"
-                    }
-                },
-                "required": ["output_format"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "trim",
-            "description": "裁剪视频片段。截取开头用 duration，截取末尾用 end_time，截取中间段用 start_time+duration。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "start_time": {"type": "string", "description": "开始时间，如 00:00:05 或 5s。用于跳过开头"},
-                    "duration":   {"type": "string", "description": "持续时长，如 00:00:30 或 30s。从开头或 start_time 处截取"},
-                    "end_time":    {"type": "string", "description": "从末尾截取的时长，如 5s 表示保留最后 5 秒。用户要求'后N秒'时使用此参数"}
-                },
-                "required": []
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "adjust_resolution",
-            "description": "调整视频分辨率（画面尺寸）。如果要减小文件体积请用 compress。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "target_resolution": {
-                        "type": "string",
-                        "enum": ["480p", "720p", "1080p", "4k"],
-                        "description": "目标分辨率"
-                    }
-                },
-                "required": ["target_resolution"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "extract_audio",
-            "description": "从视频文件中提取音频。",
-            "parameters": {"type": "object", "properties": {}, "required": []}
-        }
-    },
-    # ── v1.1.0 新增 ──
-    {
-        "type": "function",
-        "function": {
-            "name": "add_watermark",
-            "description": "在视频上添加文字水印。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "text":     {"type": "string", "description": "水印文字内容"},
-                    "position": {"type": "string", "enum": ["top_left", "top_right", "bottom_left", "bottom_right", "center"], "description": "位置"},
-                    "font_size": {"type": "integer", "description": "字号，默认24。大字48、小字16", "default": 24}
-                },
-                "required": ["text", "position"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "change_speed",
-            "description": "调整播放速度。0.5=慢放一半，2.0=快进一倍。",
-            "parameters": {
-                "type": "object",
-                "properties": {"speed": {"type": "number", "description": "倍速 0.25~4.0"}},
-                "required": ["speed"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "rotate",
-            "description": "旋转或翻转画面。",
+            "name": "codec",
+            "description": (
+                "视频/音频转码与体积：format 转格式、compress 压缩减小体积、"
+                "extract_audio 提取音频、resolution 调整分辨率。compress/resolution 面向视频。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["rotate_90", "rotate_180", "rotate_270", "flip_h", "flip_v"],
-                        "description": "rotate_90=顺时针90°, flip_h=水平镜像"
-                    }
-                },
-                "required": ["action"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "adjust_volume",
-            "description": "调整音量。0=静音, 0.5=减半, 2.0=翻倍。",
-            "parameters": {
-                "type": "object",
-                "properties": {"volume": {"type": "number", "description": "倍数 0~5.0"}},
-                "required": ["volume"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "compress",
-            "description": "压缩视频体积。与 adjust_resolution 不同：compress 目标是小体积。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "quality": {"type": "string", "enum": ["low", "medium", "high"], "description": "质量等级。与 target_size_mb 二选一"},
-                    "target_size_mb": {"type": "integer", "description": "目标文件大小(MB)，最终体积可能有±15%偏差"}
-                },
-                "required": []
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "crop",
-            "description": "居中裁剪到指定宽高比。",
-            "parameters": {
-                "type": "object",
-                "properties": {"aspect_ratio": {"type": "string", "description": "宽高比，如 16:9、4:3、1:1"}},
-                "required": ["aspect_ratio"]
-            }
-        }
-    },
-    # ── v1.1.1 新增 ──
-    {
-        "type": "function",
-        "function": {
-            "name": "reverse",
-            "description": "将视频或音频倒放。视频：画面与声音同时倒放；音频：仅倒放声音。",
-            "parameters": {"type": "object", "properties": {}, "required": []}
-        }
-    },
-    # ── v1.2.0 新增：多文件操作（5 个）──
-    {
-        "type": "function",
-        "function": {
-            "name": "merge_videos",
-            "description": "将多个视频文件按顺序合并为一个视频（首尾拼接）。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "file_indices": {
-                        "type": "array", "items": {"type": "integer"}, "minItems": 2,
-                        "description": "参与合并的文件索引（按上传顺序从0开始），数组顺序即合并顺序"
-                    }
-                },
-                "required": ["file_indices"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "merge_audios",
-            "description": "将多个音频文件按顺序拼接为一个音频。仅支持纯音频文件（如 MP3/WAV），不支持视频文件。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "file_indices": {
-                        "type": "array", "items": {"type": "integer"}, "minItems": 2,
-                        "description": "参与拼接的文件索引（仅音频），数组顺序即拼接顺序"
+                        "enum": ["format", "compress", "extract_audio", "resolution"],
+                        "description": "子操作",
                     },
                     "output_format": {
                         "type": "string",
-                        "enum": ["mp3", "m4a", "wav", "aac", "flac", "ogg", "wma"],
-                        "description": "目标格式，默认 mp3"
-                    }
+                        "enum": ["mp3", "mp4", "avi", "mov", "wav", "aac", "flac", "mkv", "ogg"],
+                        "description": "[format] 目标格式",
+                    },
+                    "quality": {
+                        "type": "string",
+                        "enum": ["low", "medium", "high"],
+                        "description": "[compress] 压缩质量",
+                    },
+                    "target_size_mb": {
+                        "type": "number",
+                        "description": "[compress] 目标文件大小(MB)，与 quality 二选一",
+                    },
+                    "target_resolution": {
+                        "type": "string",
+                        "enum": ["480p", "720p", "1080p", "4k"],
+                        "description": "[resolution] 目标分辨率",
+                    },
                 },
-                "required": ["file_indices"]
-            }
-        }
+                "required": ["action"],
+            },
+        },
     },
     {
         "type": "function",
         "function": {
-            "name": "replace_audio",
-            "description": "用一段音频替换视频的原有音轨（或为无音轨视频添加音轨），自动对齐时长。注意：此操作会用新音轨覆盖视频原音轨。",
+            "name": "timeline",
+            "description": (
+                "时间轴操作：trim 裁剪、speed 变速、reverse 倒放。reverse 长视频会自动分段倒放。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "video_index": {"type": "integer", "description": "视频文件的索引"},
-                    "audio_index": {"type": "integer", "description": "音频文件的索引"}
+                    "action": {
+                        "type": "string",
+                        "enum": ["trim", "speed", "reverse"],
+                        "description": "子操作",
+                    },
+                    "start_time": {
+                        "type": "string",
+                        "description": "[trim] 开始时间，如 00:00:05 或 5s，跳过开头",
+                    },
+                    "duration": {
+                        "type": "string",
+                        "description": "[trim] 持续时长，如 00:00:30 或 30s",
+                    },
+                    "end_time": {
+                        "type": "string",
+                        "description": "[trim] 保留末尾时长，如 5s",
+                    },
+                    "speed": {
+                        "type": "number",
+                        "description": "[speed] 倍速，>1 加速，<1 减速",
+                    },
                 },
-                "required": ["video_index", "audio_index"]
-            }
-        }
+                "required": ["action"],
+            },
+        },
     },
     {
         "type": "function",
         "function": {
-            "name": "add_image_watermark",
-            "description": "在视频上叠加图片水印（如 LOGO）。",
+            "name": "transform",
+            "description": (
+                "几何变换：rotate 旋转 90/180/270 度、flip 翻转(h/v)、crop 改变画面宽高比。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "video_index": {"type": "integer", "description": "视频文件的索引"},
-                    "image_index": {"type": "integer", "description": "图片文件的索引"},
+                    "action": {
+                        "type": "string",
+                        "enum": ["rotate", "flip", "crop"],
+                        "description": "子操作",
+                    },
+                    "direction": {
+                        "type": "integer",
+                        "enum": [90, 180, 270],
+                        "description": "[rotate] 顺时针旋转角度",
+                    },
+                    "axis": {
+                        "type": "string",
+                        "enum": ["h", "v"],
+                        "description": "[flip] h=水平镜像，v=垂直翻转",
+                    },
+                    "aspect_ratio": {
+                        "type": "string",
+                        "description": "[crop] 目标宽高比，如 16:9 / 9:16 / 1:1",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "overlay",
+            "description": (
+                "叠加合成：watermark 文字水印、image_watermark 图片水印、subtitle 烧录字幕。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["watermark", "image_watermark", "subtitle"],
+                        "description": "子操作",
+                    },
+                    "video_index": {
+                        "type": "integer",
+                        "description": "视频文件序号(0起)。image_watermark/subtitle 需要",
+                    },
+                    "image_index": {
+                        "type": "integer",
+                        "description": "[image_watermark] 图片文件序号(0起)",
+                    },
+                    "subtitle_index": {
+                        "type": "integer",
+                        "description": "[subtitle] 字幕文件序号(0起)",
+                    },
+                    "text": {
+                        "type": "string",
+                        "description": "[watermark] 水印文字",
+                    },
                     "position": {
                         "type": "string",
-                        "enum": ["top_left", "top_right", "bottom_left", "bottom_right", "center"],
-                        "description": "水印位置"
+                        "enum": ["top_left", "top_right", "bottom_left", "bottom_right"],
+                        "description": "[watermark/image_watermark] 位置",
+                    },
+                    "font_size": {
+                        "type": "integer",
+                        "description": "[watermark] 文字大小(px)",
                     },
                     "scale": {
-                        "type": "number",
-                        "description": "水印宽度占视频宽度的比例，0.1~0.5，默认 0.2"
-                    }
+                        "type": "string",
+                        "description": "[image_watermark] 图片缩放，如 0.2 或 200x100",
+                    },
                 },
-                "required": ["video_index", "image_index", "position"]
-            }
-        }
+                "required": ["action"],
+            },
+        },
     },
     {
         "type": "function",
         "function": {
-            "name": "mix_audio",
-            "description": "将多个音频混合为一路，各轨音量自动均衡。",
+            "name": "audio_effect",
+            "description": (
+                "音频效果：volume 调音量、pitch 变调、denoise 降噪。可作用于音频或视频音轨。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["volume", "pitch", "denoise"],
+                        "description": "子操作",
+                    },
+                    "volume": {
+                        "type": "number",
+                        "description": "[volume] 音量倍率，1.0 不变，<1 减小，>1 增大",
+                    },
+                    "semitones": {
+                        "type": "number",
+                        "description": "[pitch] 变调半音数，正升负降",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "video_enhance",
+            "description": (
+                "视频画面增强：enhance 图像增强、denoise 画面降噪。仅处理画面。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["enhance", "denoise"],
+                        "description": "子操作",
+                    },
+                    "strength": {
+                        "type": "number",
+                        "description": "[enhance] 增强强度",
+                    },
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "combine",
+            "description": (
+                "多文件合成：merge_videos 合并视频(顺序=file_indices)、"
+                "merge_audios 拼接纯音频、mix_audio 多轨混音(仅纯音频)。"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["merge_videos", "merge_audios", "mix_audio"],
+                        "description": "子操作",
+                    },
                     "file_indices": {
-                        "type": "array", "items": {"type": "integer"}, "minItems": 2,
-                        "description": "参与混音的文件索引"
+                        "type": "array",
+                        "items": {"type": "integer"},
+                        "description": "参与合成文件序号(0起)，顺序即合成顺序",
                     },
                     "output_format": {
                         "type": "string",
-                        "enum": ["mp3", "m4a", "wav", "aac", "flac", "ogg", "wma"],
-                        "description": "目标格式，默认 mp3"
-                    }
+                        "enum": ["mp4", "mp3", "wav", "flac", "aac"],
+                        "description": "[merge_audios/mix_audio] 目标格式",
+                    },
                 },
-                "required": ["file_indices"]
-            }
-        }
+                "required": ["action", "file_indices"],
+            },
+        },
     },
-    # ── v1.2.1 新增：配音混音 / 去除原生音轨（2 个）──
     {
         "type": "function",
         "function": {
-            "name": "add_audio_track",
-            "description": "给视频添加一段音频（配音/背景音）：视频有原音轨时与原声混音（保留原声），无音轨时直接添加，自动对齐视频时长。注意：想完全覆盖原声请用 replace_audio。",
+            "name": "audio_track",
+            "description": (
+                "音轨操作：replace 用音频替换视频原音轨(覆盖原声)、"
+                "add_track 给视频加音轨并与原声混音(保留原声)、remove 去除原音轨。"
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "video_index": {"type": "integer", "description": "视频文件的索引"},
-                    "audio_index": {"type": "integer", "description": "音频文件的索引"}
-                },
-                "required": ["video_index", "audio_index"]
-            }
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "remove_audio",
-            "description": "去除视频的原生音轨（删除声音轨道，输出无声视频），画面保持原画质。",
-            "parameters": {"type": "object", "properties": {}, "required": []}
-        }
-    },
-    # ── v1.2.2 新增：图像增强 / 降噪 / 音高变换 ──
-    {
-        "type": "function",
-        "function": {
-            "name": "enhance",
-            "description": "对视频做图像增强（皮肤柔化、细节锐化、肤色提亮）。注意：不含瘦脸/大眼等形变。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "strength": {
+                    "action": {
                         "type": "string",
-                        "enum": ["subtle", "medium", "strong"],
-                        "description": "增强强度，默认 medium"
-                    }
+                        "enum": ["replace", "add_track", "remove"],
+                        "description": "子操作",
+                    },
+                    "video_index": {
+                        "type": "integer",
+                        "description": "视频文件序号(0起)",
+                    },
+                    "audio_index": {
+                        "type": "integer",
+                        "description": "音频文件序号(0起)。replace/add_track 需要",
+                    },
                 },
-                "required": []
-            }
-        }
+                "required": ["action"],
+            },
+        },
     },
-    {
-        "type": "function",
-        "function": {
-            "name": "denoise_audio",
-            "description": "去除音频中的底噪/环境噪音（音频文件，或视频的音轨）。注意：只处理声音，不处理画面。",
-            "parameters": {"type": "object", "properties": {}, "required": []}
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "denoise_video",
-            "description": "去除视频画面中的噪点。注意：只处理画面，不处理声音。",
-            "parameters": {"type": "object", "properties": {}, "required": []}
-        }
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "pitch_shift",
-            "description": "改变音频（或视频音轨）的音高，同时保持时长不变。正数升高、负数降低，范围 -12~+12 半音。注意：仅改变音高，不改变音色。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "semitones": {"type": "integer", "description": "半音偏移，-12~+12，升为正、降为负"}
-                },
-                "required": ["semitones"]
-            }
-        }
-    },
-    # ── v1.2.3 新增：字幕烧录 ──
-    {
-        "type": "function",
-        "function": {
-            "name": "burn_subtitle",
-            "description": "把字幕文件烧录进视频画面（字幕合成进视频，不可去除）。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "video_index": {"type": "integer", "description": "视频文件的索引"},
-                    "subtitle_index": {"type": "integer", "description": "字幕文件的索引（.srt/.ass）"},
-                    "font_size": {"type": "integer", "description": "字号，默认 24"}
-                },
-                "required": ["video_index", "subtitle_index"]
-            }
-        }
-    }
 ]
 
-# ── 系统提示词（全模型共用）──
+
+# ═══════════════════ 系统提示词（全模型共用） ═══════════════════
 SYSTEM_PROMPT = (
-    "你是一个 FFmpeg 命令生成助手。"
-    "从可用函数中选择最匹配的一个。"
-    "如果无法匹配任何函数，回复'暂不支持此操作'。"
-    "\n\n函数职责边界：\n"
-    "- adjust_resolution：仅改变分辨率，不关心文件大小\n"
-    "- compress：目标就是减小文件体积\n"
-    "- crop：改变画面宽高比\n"
-    "- adjust_volume：改变音量\n"
-    "- rotate：旋转或翻转\n"
-    "- change_speed：改变播放速度\n"
-    "- add_watermark：叠加文字\n"
-    "- reverse：倒放（视频画面和声音同时倒放，音频文件只倒放声音）\n"
-    "- merge_videos：合并多个视频，file_indices 顺序即合并顺序\n"
-    "- merge_audios：拼接多个音频（仅纯音频文件）\n"
-    "- replace_audio：用音频替换视频音轨（会覆盖原音轨；video_index + audio_index）\n"
-    "- add_image_watermark：叠加图片水印（video_index + image_index）\n"
-    "- mix_audio：多轨混音（仅纯音频文件）\n"
-    "- add_audio_track：给视频添加配音/背景音并与原声混音（保留原声；视频无音轨时直接添加；video_index + audio_index）\n"
-    "- remove_audio：去除视频原生音轨（输出无声视频）\n"
-    "- enhance：视频图像增强（皮肤柔化/锐化/提亮，不含人脸形变）\n"
-    "- denoise_audio：去除音频底噪/环境噪音（可作用于音频文件或视频音轨，只处理声音）\n"
-    "- denoise_video：去除视频画面噪点（只处理画面）\n"
-    "- pitch_shift：音高变换（变调不变速；仅音高，非音色）\n"
-    "- burn_subtitle：把字幕烧录进视频（video_index + subtitle_index）\n"
-    "\n输入类型约束：\n"
-    "- merge_audios / mix_audio 仅接受纯音频文件；若上传的文件包含视频，不要选择这两个工具\n"
-    "- add_audio_track / replace_audio 需要 1 个视频 + 1 个音频；若用户要求保留原声加配音请用 add_audio_track，覆盖原声用 replace_audio\n"
-    "- burn_subtitle 需要 1 个视频 + 1 个字幕文件（.srt/.ass）"
+    "你是一个多媒体处理规划助手。输入是上传文件列表与用户的一段自然语言要求。"
+    "你需要把要求拆解为一个或多个可执行的步骤，按顺序返回。"
+    "每个步骤通过调用一个工具表示；一次可返回多个 tool_call，顺序即执行顺序"
+    "（后一步的输入是前一步的输出文件）。"
+    "单步即可完成的要求只调用一次工具。"
+    "工具是通用的：请用每个工具的 action 参数指明子操作。"
+    "如果要求无法用任何工具/子操作完成，不要强行调用，直接回复'暂不支持此操作'。"
+    "\n\n索引约定：所有 file_indices / video_index / audio_index / image_index / "
+    "subtitle_index 都基于上传文件顺序（0 起），与文件列表的行号一致。"
+    "\n\n文件列表格式（用户消息）为每行 'i: 文件名'。"
+    "\n\n工具选择要点：\n"
+    "- codec.resolution 只改分辨率不关心体积；减小体积用 codec.compress\n"
+    "- codec.extract_audio 从视频提取音频；纯音频转格式/压缩用 codec.format/compress\n"
+    "- timeline.reverse 会倒放画面与声音（音频文件只倒声音），长视频自动分段\n"
+    "- combine.merge_videos 需多个视频，顺序=file_indices 顺序；combine.merge_audios/"
+    "mix_audio 仅接受纯音频文件\n"
+    "- audio_track.replace 覆盖原音轨；add_track 保留原声加配音；remove 去音轨\n"
+    "- audio_effect.pitch 是变调不变速（音高，非音色）\n"
+    "- overlay.subtitle 需 1 视频 + 1 字幕文件；image_watermark 需视频+图片\n"
+    "- overlay.watermark 是叠加文字，不是贴图\n"
+    "- 多步任务（如先变速再加字幕）请按顺序返回多个 tool_call；"
+    "多文件操作（combine / overlay 多输入 / audio_track）建议作为单步，不与其它步骤复合"
 )
+
 
 UNSUPPORTED_MESSAGE = "暂不支持此操作，敬请期待后续更新"
 

@@ -16,6 +16,7 @@ import logging
 
 from app.services.llm_service import chat_completions
 from app.services.prompts import SYSTEM_PROMPT, TOOLS, UNSUPPORTED_MESSAGE
+from app.services.tool_mapping import resolve as resolve_tool
 
 logger = logging.getLogger(__name__)
 
@@ -27,16 +28,19 @@ def _build_user_message(description: str, filenames: list[str]) -> str:
 
 
 def _tool_calls_to_steps(tool_calls: list) -> list[dict]:
-    """把接口返回的原始 tool_calls 列表解析为有序 steps。
+    """把接口返回的原始 tool_calls（通用 tool + action）映射为有序底层 operation steps。
 
     Returns:
         [{"operation": <底层 operation 名>, "params": {...}}, ...]
+
+    Raises:
+        ValueError: 通用 tool/action 无法映射到底层 operation 时
     """
     steps: list[dict] = []
     for tc in tool_calls or []:
         fn = (tc or {}).get("function", {}) or {}
-        name = fn.get("name")
-        if not name:
+        tool_name = fn.get("name")
+        if not tool_name:
             continue
         args = fn.get("arguments") or "{}"
         try:
@@ -45,7 +49,11 @@ def _tool_calls_to_steps(tool_calls: list) -> list[dict]:
             params = {}
         if not isinstance(params, dict):
             params = {}
-        steps.append({"operation": name, "params": params})
+        action = params.pop("action", None)
+        if action is None:
+            raise ValueError(f"通用 tool[{tool_name}] 缺少 action 子操作")
+        operation, op_params = resolve_tool(tool_name, action, params)
+        steps.append({"operation": operation, "params": op_params})
     return steps
 
 
