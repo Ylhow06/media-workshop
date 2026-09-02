@@ -49,6 +49,9 @@ class TaskDetailResponse(BaseModel):
     created_at: datetime | None = None
     completed_at: datetime | None = None
     files: list[TaskFileInfo] | None = None   # v1.2.0 新增：输入文件列表
+    # v1.3 新增：管线进度（plan 多步时）
+    current_step: int | None = None   # 当前执行到第几步（1 起）
+    total_steps: int | None = None    # plan 总步数
 
 
 class TaskListItem(BaseModel):

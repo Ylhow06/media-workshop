@@ -1,34 +1,41 @@
-"""arq 异步任务：AI 分析 → FFmpeg 处理 → 更新任务状态。
+"""arq 异步任务：AI 拆 plan → 执行器循环（多步 FFmpeg 链式）→ 更新任务状态。
 
-v1.2.0 变更：
-- 支持多文件输入（读取 task_files 子表；单文件任务回退到 tasks.input_path）
-- AI 调用传文件名列表（user message 带序号文件名）
-- build_ffmpeg_command 返回值改三元组 (cmd, output_path, temp_files)
-- 统一清理：全部输入文件 + 临时文件（concat 列表、水印 PNG 等）
-- 失败路径也清理全部输入和临时文件
+v1.3（阶段3）重构：
+- 由「一次 AI → 单条命令」改为「planner 拆 plan → 执行器循环」：
+  1. 按 user.provider_id 从 provider_config 取模型（去 APIKey / service_mode 分支；
+     provider 不存在/停用则降级默认免费模型兜底）
+  2. planner 一次 LLM 拆出有序 steps（底层 operation）
+  3. task.plan 落库；遍历 steps 链式执行（第 1 步输入=用户上传文件，
+     第 N 步输入=第 N-1 步输出）；推进 task.current_step
+  4. 分类纠错：build 抛 ValueError / run 失败 → replan（限次）重跑；
+     replan 超限则整单失败并统一清理
+  5. 中间步骤输出与临时文件统一清理，仅保留最终结果
+- 单步任务（plan 长度 1）退化为等价现有流程，行为不变。
+
+v1.2.0 保留：多文件输入、build_ffmpeg_command、统一清理、失败也清理。
 """
 
 import asyncio
 import json
 import logging
 import os
-from datetime import datetime, UTC
+from datetime import datetime, UTC, timedelta
 from urllib.parse import urlparse
 
 from arq.connections import RedisSettings
 
 from app.config import settings
 from app.database import SessionLocal
-from app.models.api_key import APIKey
 from app.models.task import Task
 from app.models.task_file import TaskFile
-from app.services.deepseek_service import get_operation_params as deepseek_get_params
-from app.services.agnes_service import get_operation_params as agnes_get_params
-from app.services.encryption_service import decrypt
+from app.models.user import User
+from app.services.planner import plan_operation, replan_operation
+from app.services.provider_config import providers_config
 from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg, detect_kind
 
 logger = logging.getLogger(__name__)
 RESULT_RETENTION_SECONDS = 30 * 60  # 结果文件保留 30 分钟
+MAX_REPLAN_COUNT = 1  # 规划类纠错 replan 限次
 
 
 def _safe_remove(path: str):
@@ -54,11 +61,7 @@ async def _schedule_cleanup(ctx, path: str):
 
 
 def _get_task_inputs(db, task: Task) -> list[dict]:
-    """读取任务的全部输入文件。
-
-    - 多文件任务（v1.2.0+）：从 task_files 表读取，按 seq 排序
-    - 单文件任务（v1.1.3 及之前）：从 tasks.input_path 回退
-    """
+    """读取任务的全部输入文件。多文件从 task_files；单文件回退 tasks.input_path。"""
     records = db.query(TaskFile).filter_by(task_id=task.task_id).order_by(TaskFile.seq).all()
     if records:
         return [
@@ -81,137 +84,198 @@ def _get_task_inputs(db, task: Task) -> list[dict]:
 
 
 def _cleanup_inputs(input_paths: list[str], temp_files: list[str]):
-    """统一清理：全部输入文件 + 临时文件（concat 列表、水印 PNG 等）"""
+    """统一清理：全部输入文件 + 临时文件（concat 列表、水印 PNG、中间段等）"""
     for p in input_paths:
         _safe_remove(p)
     for tf in temp_files:
         _safe_remove(tf)
 
 
+def _resolve_effective_provider_id(db, task: Task) -> str | None:
+    """按 task.user.provider_id 解析生效的 provider_id（去 APIKey）。
+
+    用户所选 provider 不存在/停用/无可用 Key → 降级默认免费模型（provider_config 保证
+    默认模型 enabled）。返回 None 表示无任何可用模型（无法调用 AI）。
+    """
+    user = db.query(User).filter_by(id=task.user_id).first()
+    pid = (user.provider_id if user and user.provider_id else None) or settings.DEFAULT_PROVIDER_ID
+
+    spec = providers_config.get_provider(pid)
+    if spec and spec.enabled and spec.api_key.strip():
+        return pid
+
+    # 降级默认免费模型
+    default = providers_config.get_default()
+    if default and default.enabled and default.api_key.strip():
+        logger.warning(
+            f"task {task.task_id} 的 provider {pid} 不可用，降级默认免费 {default.provider_id}"
+        )
+        return default.provider_id
+    return None
+
+
+def _fail_task(db, task: Task, message: str):
+    """标记任务失败并落 completed_at"""
+    task.status = "failed"
+    task.error_message = message
+    task.completed_at = datetime.now(UTC)
+    db.commit()
+
+
 async def process_media_task(ctx, task_id: str):
-    """arq 异步任务：AI 分析 → FFmpeg 处理 → 更新任务状态"""
+    """arq 异步任务：AI 拆 plan → 执行器循环 → 更新任务状态"""
     db = SessionLocal()
-    # temp_files 在异常路径也需要清理，提升到外层
-    temp_files: list[str] = []
+    temp_files: list[str] = []       # 临时文件（concat 列表、水印 PNG 等）
+    intermediate: list[str] = []     # 中间步骤输出文件（成功后需清理）
+    deadline = datetime.now(UTC) + timedelta(seconds=settings.TASK_TOTAL_TIMEOUT_SECONDS)
     try:
-        # 1. 查询任务记录
+        # 1. 查询任务
         task = db.query(Task).filter_by(task_id=task_id).first()
         if not task:
             return
 
-        # 2. 读取全部输入文件（多文件 / 单文件兼容）
+        # 2. 读取全部输入文件
         inputs = _get_task_inputs(db, task)
         input_paths = [i["input_path"] for i in inputs]
         filenames = [i["original_filename"] for i in inputs]
 
-        # 3. 获取用户 API Key 记录，确定服务提供方
-        api_key_record = db.query(APIKey).filter_by(user_id=task.user_id).first()
-        service_mode = api_key_record.service_mode if api_key_record else None
-        if service_mode is None:
-            service_mode = "agnes"  # v1.1.3 不存在时默认为免费模型
-
-        if service_mode == "deepseek":
-            if not api_key_record or not api_key_record.encrypted_key:
-                task.status = "failed"
-                task.error_message = "API Key 未配置"
-                task.completed_at = datetime.now(UTC)
-                db.commit()
-                _cleanup_inputs(input_paths, temp_files)
-                return
-            ai_key = decrypt(api_key_record.encrypted_key)
-            get_params = deepseek_get_params
-
-        elif service_mode == "agnes":
-            if not settings.has_agnes_key:
-                task.status = "failed"
-                task.error_message = "Agnes 免费模型服务暂未开放"
-                task.completed_at = datetime.now(UTC)
-                db.commit()
-                _cleanup_inputs(input_paths, temp_files)
-                return
-            ai_key = settings.AGNES_API_KEY
-            get_params = agnes_get_params
-
-        else:
-            task.status = "failed"
-            task.error_message = f"未知的服务模式: {service_mode}"
-            task.completed_at = datetime.now(UTC)
-            db.commit()
+        # 3. 解析模型 provider（去 APIKey，不可用降级默认免费）
+        provider_id = _resolve_effective_provider_id(db, task)
+        if provider_id is None:
+            _fail_task(db, task, "AI 服务暂不可用，请稍后再试")
             _cleanup_inputs(input_paths, temp_files)
             return
 
-        # 4. 更新状态 → processing
+        # 4. 状态 → processing
         task.status = "processing"
+        task.current_step = 0
         db.commit()
 
-        # 5. AI Function Calling（失败重试 1 次，传文件名列表）
-        operation = None
-        params = None
+        # 5. planner 拆 plan（瞬时失败重试 1 次）
+        steps = None
         for attempt in range(2):
             try:
-                operation, params = await get_params(
-                    ai_key, task.task_description, filenames
-                )
+                steps = await plan_operation(provider_id, task.task_description, filenames)
                 break
             except Exception as e:
                 if attempt == 1:
-                    task.status = "failed"
-                    task.error_message = f"AI 服务暂时不可用: {str(e)}"
-                    task.completed_at = datetime.now(UTC)
-                    db.commit()
+                    _fail_task(db, task, f"AI 服务暂时不可用: {e}")
                     _cleanup_inputs(input_paths, temp_files)
                     return
                 await asyncio.sleep(1)
 
-        # 6. 保存 AI 分析结果
-        task.operation_type = operation
-        task.ai_params = json.dumps(params, ensure_ascii=False)
-        db.commit()
-
-        # 7. 拼装 FFmpeg 命令（三元组：cmd, output_path, temp_files）
-        try:
-            cmd, output_path, temp_files = await build_ffmpeg_command(
-                input_paths,
-                settings.RESULT_DIR,
-                task.task_id,
-                operation,
-                params,
-            )
-        except ValueError as e:
-            task.status = "failed"
-            task.error_message = str(e)
-            task.completed_at = datetime.now(UTC)
-            db.commit()
+        if not steps:
+            _fail_task(db, task, "AI 无法解析任务，请换个说法重试")
             _cleanup_inputs(input_paths, temp_files)
             return
 
-        task.ffmpeg_command = " ".join(cmd)
-        task.result_path = output_path
+        # 6. plan 落库 + 兼容单步字段
+        task.plan = json.dumps({"steps": steps}, ensure_ascii=False)
+        if len(steps) == 1:
+            task.operation_type = steps[0].get("operation")
+            task.ai_params = json.dumps(steps[0].get("params", {}), ensure_ascii=False)
         db.commit()
 
-        # 8. 执行 FFmpeg
-        success, error = await run_ffmpeg(cmd)
+        # 7. 执行器循环：pending 队列链式执行；失败分类纠错（replan）
+        pending = list(steps)
+        total_steps = len(steps)
+        done = 0                       # 已成功完成的步数（用于 current_step 展示）
+        chain_inputs = input_paths     # 第 1 步输入 = 用户上传文件
+        result_path: str | None = None
+        replan_count = 0
 
-        # 9. 更新最终结果
-        if success:
-            task.status = "success"
-            task.result_size = os.path.getsize(output_path)
-        else:
-            task.status = "failed"
-            task.error_message = error
+        while pending:
+            # 全局超时预算检查
+            if datetime.now(UTC) > deadline:
+                _fail_task(db, task, "任务处理超时，请拆分后重试")
+                _cleanup_inputs(input_paths, temp_files + intermediate)
+                return
 
+            step = pending[0]
+            operation = step.get("operation")
+            params = step.get("params", {})
+
+            # 当前正在执行第 (done+1) 步
+            task.current_step = done + 1
+            db.commit()
+
+            # 6a. build 命令
+            try:
+                # 中间步输出命名 {task_id}_step{N}；最后一步用 task_id（=最终结果）
+                is_last = len(pending) == 1
+                step_prefix = task.task_id if is_last else f"{task.task_id}_step{done + 1}"
+                cmd, output_path, step_temp = await build_ffmpeg_command(
+                    chain_inputs, settings.RESULT_DIR, step_prefix,
+                    operation, params,
+                )
+                temp_files.extend(step_temp)
+            except ValueError as e:
+                # 规划类错误（参数非法/操作不适用/输入校验失败）→ replan
+                if replan_count >= MAX_REPLAN_COUNT:
+                    _fail_task(db, task, f"任务规划无法继续: {e}")
+                    _cleanup_inputs(input_paths, temp_files + intermediate)
+                    return
+                replan_count += 1
+                new_pending = await _try_replan(
+                    db, task, provider_id, pending, 0, operation, str(e),
+                    input_paths, temp_files, intermediate,
+                )
+                if new_pending is None:
+                    return
+                pending = new_pending
+                continue
+
+            task.ffmpeg_command = " ".join(cmd)
+            db.commit()
+
+            # 6b. 执行 ffmpeg（瞬时失败确定性重试 1 次）
+            success, err = await run_ffmpeg(cmd)
+            if not success:
+                success, err = await run_ffmpeg(cmd)
+            if not success:
+                # 仍失败 → replan 该步
+                if replan_count >= MAX_REPLAN_COUNT:
+                    _fail_task(db, task, err or "文件处理失败")
+                    _cleanup_inputs(input_paths, temp_files + intermediate)
+                    return
+                replan_count += 1
+                new_pending = await _try_replan(
+                    db, task, provider_id, pending, 0, operation, err or "ffmpeg 执行失败",
+                    input_paths, temp_files, intermediate,
+                )
+                if new_pending is None:
+                    return
+                pending = new_pending
+                continue
+
+            # 6c. 本步成功
+            pending.pop(0)
+            done += 1
+            if pending:
+                # 中间输出保留供下步输入，最后统一清理
+                intermediate.append(output_path)
+                chain_inputs = [output_path]
+            else:
+                result_path = output_path
+
+        # 8. 最终结果
+        task.status = "success"
+        task.result_path = result_path
+        if result_path:
+            task.result_size = os.path.getsize(result_path)
+        task.current_step = total_steps
         task.completed_at = datetime.now(UTC)
         db.commit()
 
-        # 10. 清理：全部输入文件 + 临时文件（统一通道，不再有特判）
-        _cleanup_inputs(input_paths, temp_files)
+        # 9. 清理：全部输入 + 临时文件 + 中间步骤输出（统一通道）
+        _cleanup_inputs(input_paths, temp_files + intermediate)
 
-        # 11. 成功后安排结果文件 30 分钟后自动删除
-        if success:
-            await _schedule_cleanup(ctx, output_path)
+        # 10. 成功后安排结果文件 30 分钟后自动删除
+        if result_path:
+            await _schedule_cleanup(ctx, result_path)
 
     except Exception as e:
-        # 兜底异常处理：标记失败 + 清理所有输入和临时文件
+        # 兜底异常处理：标记失败 + 清理所有输入和临时/中间文件
         try:
             task = db.query(Task).filter_by(task_id=task_id).first()
             if task:
@@ -219,13 +283,46 @@ async def process_media_task(ctx, task_id: str):
                 task.error_message = f"系统异常: {str(e)}"
                 task.completed_at = datetime.now(UTC)
                 db.commit()
-                # 重新读取输入路径用于清理
                 inputs = _get_task_inputs(db, task)
-                _cleanup_inputs([i["input_path"] for i in inputs], temp_files)
+                _cleanup_inputs([i["input_path"] for i in inputs], temp_files + intermediate)
         except Exception:
             pass
     finally:
         db.close()
+
+
+async def _try_replan(
+    db, task, provider_id: str, pending: list, failed_idx: int,
+    failed_operation: str, error: str,
+    input_paths, temp_files, intermediate,
+) -> list | None:
+    """调用 AI 重规划剩余 steps。失败返回 None（已标记任务失败 + 清理）。
+
+    Returns:
+        list: 新的剩余 steps；None 表示 replan 失败，任务已标记 failed
+    """
+    try:
+        new_pending = await replan_operation(
+            provider_id, task.task_description, _filenames_from_task(db, task),
+            pending, failed_idx, failed_operation, error,
+        )
+    except Exception as rerr:
+        _fail_task(db, task, f"任务重规划失败: {rerr}")
+        _cleanup_inputs(input_paths, temp_files + intermediate)
+        return None
+    if not new_pending:
+        _fail_task(db, task, "AI 重规划未能给出有效步骤")
+        _cleanup_inputs(input_paths, temp_files + intermediate)
+        return None
+    return new_pending
+
+
+def _filenames_from_task(db, task: Task) -> list[str]:
+    """从 task_files / task 读取文件名列表（供 replan 上下文）"""
+    records = db.query(TaskFile).filter_by(task_id=task.task_id).order_by(TaskFile.seq).all()
+    if records:
+        return [r.original_filename for r in records]
+    return [task.original_filename] if task.original_filename else []
 
 
 async def cleanup_result_file(_ctx, file_path: str):
@@ -248,4 +345,3 @@ _redis_settings = RedisSettings(
 class WorkerSettings:
     functions = [process_media_task, cleanup_result_file]
     redis_settings = _redis_settings
-    max_jobs = settings.FFMPEG_CONCURRENCY  # concurrency = 1，串行处理

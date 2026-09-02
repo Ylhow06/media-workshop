@@ -29,6 +29,9 @@ class Settings:
     FFMPEG_TIMEOUT_SECONDS: int = int(os.getenv("FFMPEG_TIMEOUT_SECONDS", "300"))
     FFMPEG_CONCURRENCY: int = int(os.getenv("FFMPEG_CONCURRENCY", "1"))
     TASK_POLL_MAX_SECONDS: int = int(os.getenv("TASK_POLL_MAX_SECONDS", "300"))
+    # v1.3 新增：多步 plan 执行器的整体超时预算（秒）。单条 ffmpeg 仍按
+    # FFMPEG_TIMEOUT_SECONDS；多步/多段累加超过本预算时整单失败，防长 plan 失控。
+    TASK_TOTAL_TIMEOUT_SECONDS: int = int(os.getenv("TASK_TOTAL_TIMEOUT_SECONDS", "1800"))
 
     # Redis
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379")

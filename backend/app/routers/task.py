@@ -67,6 +67,18 @@ def _get_result_ext(task: Task) -> str | None:
     return os.path.splitext(task.result_path)[1].lstrip(".").lower() or None
 
 
+def _get_plan_total_steps(task: Task) -> int | None:
+    """从 task.plan（JSON 文本）解析总步数；无 plan 或无 steps 返回 None"""
+    if not task.plan:
+        return None
+    try:
+        plan = json.loads(task.plan)
+        steps = plan.get("steps") if isinstance(plan, dict) else None
+        return len(steps) if isinstance(steps, list) else None
+    except json.JSONDecodeError:
+        return None
+
+
 def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
     """读取 task_files 记录（多文件任务）；单文件任务返回 [主文件]。"""
     stmt = select(TaskFile).where(TaskFile.task_id == task.task_id).order_by(TaskFile.seq)
@@ -236,6 +248,9 @@ async def get_task(
         task.ffmpeg_command, _get_task_input_paths(db, task), task.result_path
     )
 
+    # v1.3：解析 plan 步数（total_steps）；无 plan 时视为单步
+    total_steps = _get_plan_total_steps(task)
+
     return TaskDetailResponse(
         task_id=task.task_id,
         status=task.status,
@@ -252,6 +267,8 @@ async def get_task(
         created_at=task.created_at,
         completed_at=task.completed_at,
         files=_get_task_files(db, task),   # v1.2.0 新增
+        current_step=task.current_step,    # v1.3
+        total_steps=total_steps,           # v1.3
     )
 
 

@@ -24,6 +24,9 @@ class Task(Base):
     result_size: int | None
     created_at: datetime
     completed_at: datetime | None
+    # v1.3 新增：管线 plan / 当前步骤进度
+    plan: str | None
+    current_step: int | None
 
     id                = Column(Integer, primary_key=True, autoincrement=True)
     user_id           = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
@@ -41,3 +44,6 @@ class Task(Base):
     result_size       = Column(Integer)
     created_at        = Column(DateTime, default=lambda: datetime.now(UTC))
     completed_at      = Column(DateTime)
+    # v1.3 新增：多步 plan 的 JSON 文本；当前执行到第几步（1 起）
+    plan              = Column(Text, comment="多步 plan 的 JSON 文本，如 {\"steps\": [...]}")
+    current_step      = Column(Integer, comment="当前执行到第几步（1 起），供前端展示进度")
