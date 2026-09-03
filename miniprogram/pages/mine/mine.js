@@ -7,15 +7,16 @@ Page({
     isLoggedIn: false,
     nickname: '',
     avatarUrl: '',
-    apiKey: '',
-    maskedKey: '',
-    keyStatus: 'unconfigured',
-    serviceMode: 'deepseek',   // v1.1.3: 当前 AI 服务 "deepseek" | "agnes"
-    agnesAvailable: false,     // v1.1.3: 服务端是否已配置 Agnes 免费模型
-    isChangingKey: false,
-    savingKey: false,
-    togglingService: false,
-    clearingKey: false,
+    // v1.3：平台内置模型（替换用户自填 API Key）
+    providers: [],            // GET /api/providers
+    selectedProviderId: '',   // 当前选中的 provider_id
+    selectedProvider: '',     // 当前选中模型的展示名
+    showProviderPicker: false,
+    pickingProvider: false,
+    // v1.3：积分签到
+    credits: 0,
+    todayChecked: false,
+    checkingIn: false,
     showAbout: false,
     // v1.2.4：版本更新记录弹窗
     showVersionHistory: false,
@@ -32,7 +33,8 @@ Page({
   onShow() {
     this.syncLoginState();
     if (app.globalData.token) {
-      this.loadKeyStatus();
+      this.loadProviders();
+      this.loadCredits();
       this.checkAgreementStatus();
     }
   },
@@ -60,7 +62,8 @@ Page({
     try {
       const user = await app.doLogin();
       this.syncLoginState();
-      this.loadKeyStatus();
+      this.loadProviders();
+      this.loadCredits();
       wx.hideLoading();
       // 检查是否需要弹出协议
       if (user.need_agree_user || user.need_agree_privacy) {
@@ -122,113 +125,80 @@ Page({
       });
   },
 
-  async loadKeyStatus() {
+  /** v1.3：加载平台可用模型列表 */
+  async loadProviders() {
     try {
-      const res = await app.request('/api/apikey');
+      const res = await app.request('/api/providers');
+      const sel = res.find((p) => p.selected) || res[0] || {};
       this.setData({
-        maskedKey: res.masked_key || '',
-        keyStatus: res.status,
-        serviceMode: res.service_mode || 'deepseek',   // v1.1.3
-        agnesAvailable: !!res.agnes_available,         // v1.1.3
-        // 已配置时清空输入框和更换状态
-        apiKey: res.status === 'configured' ? '' : this.data.apiKey,
-        isChangingKey: false,
+        providers: res,
+        selectedProviderId: sel.provider_id || '',
+        selectedProvider: sel.name || '',
       });
     } catch (e) { /* 未登录或网络错误忽略 */ }
   },
 
-  onKeyInput(e) { this.setData({ apiKey: e.detail.value }); },
-  /** 点击更换按钮 — 展开输入框 */
-  startChangeKey() {
-    this.setData({ isChangingKey: true, apiKey: '' });
-  },
+  openProviderPicker() { this.setData({ showProviderPicker: true }); },
+  closeProviderPicker() { this.setData({ showProviderPicker: false }); },
 
-  /** 取消更换 — 收起输入框 */
-  cancelChangeKey() {
-    this.setData({ isChangingKey: false, apiKey: '' });
-  },
-
-  async saveKey() {
-    const key = (this.data.apiKey || '').trim();
-    if (!key) {
-      wx.showToast({ title: '请输入 API Key', icon: 'none' });
+  /** 选择平台模型（切换）
+   * 切换前先查余额：免费模型可直接切；付费模型若余额不足给提示但仍允许选
+   * （实际执行时 process_task 会按协议 V4 自动降级免费）。
+   */
+  async selectProvider(e) {
+    const { id, name, is_free: isFree } = e.currentTarget.dataset;
+    if (this.data.pickingProvider) return;
+    if (id === this.data.selectedProviderId) {
+      this.closeProviderPicker();
       return;
     }
-    if (!key.startsWith('sk-')) {
-      wx.showToast({ title: 'API Key 格式不正确，应以 sk- 开头', icon: 'none' });
-      return;
-    }
-
-    this.setData({ savingKey: true });
-    const wasChanging = this.data.isChangingKey;
-    try {
-      // 后端 PUT 接口已内置验证，直接保存即可（v1.1.3：保存的是 DeepSeek Key，service 默认 deepseek）
-      const res = await app.request('/api/apikey', 'PUT', { api_key: key });
-      this.setData({
-        keyStatus: res.status,
-        maskedKey: res.masked_key || '',
-        serviceMode: res.service_mode || 'deepseek',   // v1.1.3
-        agnesAvailable: !!res.agnes_available,         // v1.1.3
-        apiKey: '',
-        isChangingKey: false,
-      });
-      wx.showToast({ title: wasChanging ? 'API Key 已更新' : 'API Key 已保存', icon: 'success' });
-    } catch (e) {
-      wx.showToast({ title: e.detail || '保存失败', icon: 'none' });
-    } finally {
-      this.setData({ savingKey: false });
-    }
-  },
-
-  /** v1.1.3 新增：切换 AI 服务提供方（deepseek ↔ agnes） */
-  async onToggleService(e) {
-    const newMode = e.detail.value ? 'deepseek' : 'agnes';
-    if (this.data.togglingService) return;
-    this.setData({ togglingService: true });
+    this.setData({ pickingProvider: true });
     wx.showLoading({ title: '切换中...' });
     try {
-      const res = await app.request('/api/apikey/toggle', 'POST', { service_mode: newMode });
-      this.setData({
-        serviceMode: res.service_mode,
-        keyStatus: 'configured',
-      });
+      const res = await app.request('/api/user/provider', 'POST', { provider_id: id });
+      await this.loadProviders();
+      await this.loadCredits();
+      wx.hideLoading();
+      this.setData({ pickingProvider: false });
+      this.closeProviderPicker();
       wx.showToast({
-        title: res.service_mode === 'deepseek' ? '切换至DeepSeek' : '切换至Agnes',
+        title: res.is_free ? `已切换至 ${res.name}（免费）` : `已切换至 ${res.name}`,
         icon: 'success',
       });
     } catch (err) {
-      // 切换失败：回滚开关显示状态
-      this.setData({ serviceMode: this.data.serviceMode });
-      wx.showToast({ title: err.detail || '切换失败', icon: 'none' });
-    } finally {
-      this.setData({ togglingService: false });
       wx.hideLoading();
+      this.setData({ pickingProvider: false });
+      wx.showToast({ title: err.detail || '切换失败', icon: 'none' });
     }
   },
 
-  /** v1.1.3 新增：清除用户配置的 DeepSeek API Key */
-  async onDeleteKey() {
-    const { maskedKey } = this.data;
-    wx.showModal({
-      title: '清除 API Key',
-      content: `确认清除已保存的 DeepSeek API Key（${maskedKey}）？清除后将自动使用 Agnes 免费模型。`,
-      confirmColor: '#E34D4D',
-      success: async (res) => {
-        if (!res.confirm) return;
-        this.setData({ clearingKey: true });
-        wx.showLoading({ title: '清除中...' });
-        try {
-          await app.request('/api/apikey', 'DELETE');
-          this.loadKeyStatus();
-          wx.hideLoading();
-          wx.showToast({ title: '已清除，将使用 Agnes 免费模型', icon: 'success' });
-        } catch (e) {
-          wx.hideLoading();
-          this.setData({ clearingKey: false });
-          wx.showToast({ title: e.detail || '清除失败', icon: 'none' });
-        }
-      },
-    });
+  /** v1.3：加载积分余额与今日签到状态 */
+  async loadCredits() {
+    try {
+      const res = await app.request('/api/credits');
+      this.setData({
+        credits: res.balance || 0,
+        todayChecked: !!res.today_checked,
+      });
+    } catch (e) { /* 未登录或网络错误忽略 */ }
+  },
+
+  /** v1.3：每日签到 */
+  async doCheckin() {
+    if (this.data.checkingIn || this.data.todayChecked) return;
+    this.setData({ checkingIn: true });
+    try {
+      const res = await app.request('/api/checkin', 'POST');
+      this.setData({
+        credits: res.balance,
+        todayChecked: true,
+        checkingIn: false,
+      });
+      wx.showToast({ title: `签到成功 +${res.gained}`, icon: 'success' });
+    } catch (err) {
+      this.setData({ checkingIn: false });
+      wx.showToast({ title: err.detail || '签到失败', icon: 'none' });
+    }
   },
 
   goHelp() { wx.navigateTo({ url: '/pages/help/help' }); },
@@ -328,12 +298,11 @@ Page({
             isLoggedIn: false,
             nickname: '',
             avatarUrl: '',
-            apiKey: '',
-            maskedKey: '',
-            keyStatus: 'unconfigured',
-            serviceMode: 'deepseek',
-            agnesAvailable: false,
-            isChangingKey: false,
+            providers: [],
+            selectedProviderId: '',
+            showProviderPicker: false,
+            credits: 0,
+            todayChecked: false,
           });
         }
       },

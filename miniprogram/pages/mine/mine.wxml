@@ -35,67 +35,35 @@
     </view>
   </view>
 
-  <!-- AI 服务配置（v1.1.3：DeepSeek + Agnes 免费模型） -->
+  <!-- v1.3：积分卡片 + 每日签到 -->
+  <view class="credits-card" wx:if="{{isLoggedIn}}">
+    <view class="credits-left">
+      <text class="credits-label">我的积分</text>
+      <text class="credits-value">{{credits}}</text>
+    </view>
+    <button
+      class="checkin-btn {{todayChecked ? 'disabled' : ''}}"
+      bindtap="doCheckin"
+      disabled="{{todayChecked || checkingIn}}"
+      loading="{{checkingIn}}"
+    >{{todayChecked ? '今日已签到' : '每日签到'}}</button>
+  </view>
+
+  <!-- v1.3：AI 服务（平台内置模型，替换 v1.1.3 的自填 API Key） -->
   <view class="section" wx:if="{{isLoggedIn}}">
     <view class="section-title">
       <text>AI 服务</text>
-      <text class="status-badge status-{{keyStatus}}">{{keyStatus === 'configured' ? '已配置' : '未配置'}}</text>
+      <text class="status-badge" wx:if="{{selectedProvider}}">已选择模型</text>
     </view>
 
-    <!-- 当前服务状态提示 -->
-    <view class="service-status">
-      <text wx:if="{{keyStatus === 'configured' && serviceMode === 'deepseek'}}">当前使用 DeepSeek（消耗个人账户配额）</text>
-      <text wx:elif="{{keyStatus === 'configured' && serviceMode === 'agnes'}}">当前使用 Agnes 免费模型（平台提供）</text>
-      <text wx:elif="{{agnesAvailable}}">当前使用 Agnes 免费模型（平台提供，无需配置）</text>
-      <text wx:else>免费模型服务暂未开放，请配置 DeepSeek API Key</text>
-    </view>
-
-    <!-- 服务切换开关（仅已配置 DeepSeek Key 时显示） -->
-    <view class="service-switch-row" wx:if="{{keyStatus === 'configured'}}">
-      <view class="service-switch-text">
-        <text class="service-switch-label">使用 DeepSeek 模型</text>
-        <text class="service-switch-hint">关闭时使用 Agnes 免费模型</text>
+    <!-- 当前模型展示 + 切换入口 -->
+    <view class="provider-row" bindtap="openProviderPicker">
+      <view class="provider-row-left">
+        <text class="provider-name">{{selectedProvider}}</text>
+        <text class="provider-hint">点击可切换 AI 模型</text>
       </view>
-      <switch
-        checked="{{serviceMode === 'deepseek'}}"
-        color="#07C160"
-        disabled="{{togglingService}}"
-        bindchange="onToggleService"
-      />
+      <text class="arrow">›</text>
     </view>
-
-    <!-- 已配置且无更换意图时：显示遮蔽 Key + 更换/清除按钮 -->
-    <view wx:if="{{keyStatus === 'configured' && !isChangingKey}}">
-      <view class="key-masked-row">
-        <text class="key-masked-text">{{maskedKey}}</text>
-      </view>
-      <view class="key-actions-row">
-        <button class="save-btn change-btn" bindtap="startChangeKey">更换 API Key</button>
-        <button
-          class="save-btn clear-btn"
-          bindtap="onDeleteKey"
-          loading="{{clearingKey}}"
-          disabled="{{clearingKey}}"
-        >清除 API Key</button>
-      </view>
-    </view>
-
-    <!-- 未配置 或 点击更换时：显示输入框 + 保存按钮 -->
-    <view wx:else>
-      <view class="key-row">
-        <input
-          class="key-input"
-          type="text"
-          placeholder="请输入你的 DeepSeek API Key"
-          value="{{apiKey}}"
-          bindinput="onKeyInput"
-        />
-      </view>
-      <button class="save-btn" type="primary" bindtap="saveKey" loading="{{savingKey}}">{{isChangingKey ? '验证并更新' : '验证并保存'}}</button>
-      <text class="cancel-change" wx:if="{{isChangingKey}}" bindtap="cancelChangeKey">取消更换</text>
-    </view>
-
-    <text class="key-hint">DeepSeek API Key 仅存储在你的账户中，经过加密处理，不会泄露给第三方。未配置时自动使用 Agnes 免费模型。</text>
   </view>
 
   <!-- 菜单列表 -->
@@ -138,7 +106,7 @@
     <text class="footer-divider">|</text>
     <text bindtap="goPrivacy">《隐私协议》</text>
   </view>
-  <text class="footer-version">v1.2.4</text>
+  <text class="footer-version">v1.3.0</text>
 
   <!-- 关于我们弹窗 -->
   <view class="about-overlay" wx:if="{{showAbout}}" bindtap="closeAbout">
@@ -169,6 +137,36 @@
           <text class="version-date">{{item.date}}</text>
         </view>
       </scroll-view>
+    </view>
+  </view>
+
+  <!-- v1.3：AI 模型选择弹窗 -->
+  <view class="provider-overlay" wx:if="{{showProviderPicker}}" bindtap="closeProviderPicker">
+    <view class="provider-sheet" catchtap="">
+      <view class="provider-sheet-header">
+        <text class="provider-sheet-title">选择 AI 模型</text>
+        <text class="provider-sheet-close" bindtap="closeProviderPicker">✕</text>
+      </view>
+      <view class="provider-sheet-hint">免费模型不消耗积分；付费模型按 token 计费，余额不足时自动使用免费模型。</view>
+      <scroll-view class="provider-list" scroll-y>
+        <view
+          class="provider-item {{item.provider_id === selectedProviderId ? 'active' : ''}}"
+          wx:for="{{providers}}"
+          wx:key="provider_id"
+          bindtap="selectProvider"
+          data-id="{{item.provider_id}}"
+          data-name="{{item.name}}"
+          data-is-free="{{item.is_free}}"
+        >
+          <view class="provider-item-main">
+            <text class="provider-item-name">{{item.name}}</text>
+            <text class="provider-item-tag {{item.is_free ? 'free' : 'paid'}}">{{item.is_free ? '免费' : '积分'}}</text>
+            <text class="provider-item-tag fee" wx:if="{{!item.is_free}}">{{item.credit_multiplier}}x</text>
+          </view>
+          <view class="provider-item-check" wx:if="{{item.provider_id === selectedProviderId}}">✓</view>
+        </view>
+      </scroll-view>
+      <button class="provider-done-btn" bindtap="closeProviderPicker">完成</button>
     </view>
   </view>
 

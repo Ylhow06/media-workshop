@@ -35,7 +35,14 @@ Page({
     audioCurrentTime: 0,      // 当前播放位置（秒）
     audioDuration: 0,         // 总时长（秒），元数据加载后才有值
     audioCurrentText: '00:00',
-    audioDurationText: '00:00'
+    audioDurationText: '00:00',
+    // v1.3：预检澄清（preview → clarify 循环 → plan 确认 → 创建）
+    showClarifyPopup: false,
+    clarifyQuestions: [],      // 当前需澄清的问题 [{key,question,input,options}]
+    clarifySelect: {},         // key -> select 临时选中
+    clarifyText: {},           // key -> text 输入值
+    showPlanConfirm: false,
+    planSteps: []              // type=plan 的步骤 [{operation,params}]
   },
 
   chooseFile() {
@@ -299,69 +306,167 @@ Page({
     this.setData({ canSubmit: this.data.files.length > 0 && !!this.data.description.trim() });
   },
 
+  /** v1.3 入口：提交前先预检澄清（preview → clarify 循环 → plan 确认 → 创建）。
+   *  reuse 分支保持直提（描述通常已明确）。
+   */
   async submitTask() {
     this.stopAudio();                                     // 提交前停止试听
-    this.setData({ processing: true, status: 'pending' });
+    if (this.data.processing) return;
 
-    // v1.2.4：继续处理状态 → 走 reuse 接口（结果文件在服务器端，无需上传结果本身）
+    // v1.2.4：继续处理状态 → 走 reuse 接口（直提，保持原流程）
     if (this.data.canReuse && this.data.baseTaskId) {
-      const uploadedIds = [];   // 用户新增的本地文件 file_id
-      let taskCreated = false;
-      try {
-        // 1. 若用户新增了本地文件，串行上传拿 file_ids（排结果副本之后）
-        for (const f of this.data.files) {
-          const uploadRes = await this.uploadFile(f.path);
-          uploadedIds.push(uploadRes.file_id);
-        }
-        // 2. 调 reuse：结果文件副本 + 新增文件
-        const taskRes = await app.request('/api/tasks/' + this.data.baseTaskId + '/reuse', 'POST', {
-          description: this.data.description,
-          file_ids: uploadedIds,
-        });
-        taskCreated = true;
-        // 3. 新任务独立，重置继续处理上下文
-        this.setData({
-          taskId: taskRes.task_id,
-          status: 'pending',
-          canReuse: false,
-          baseTaskId: '',
-          baseResultName: '',
-        });
-        this.startPolling(taskRes.task_id);
-      } catch (e) {
-        // 任务未创建成功：清理已上传但未使用的文件，避免孤儿文件
-        if (!taskCreated && uploadedIds.length > 0) {
-          await this.cleanupUploadedFiles(uploadedIds);
-        }
-        this.setData({ processing: false, status: '' });
-        wx.showToast({ title: (e && e.detail) || '提交失败', icon: 'none' });
-      }
+      this.setData({ processing: true });
+      try { await this.doCreateReuse(); }
+      finally { /* doCreate 内管理 processing */ }
       return;
     }
 
-    const uploadedIds = [];   // 本次已成功上传的 file_id
+    // 正常分支：预检澄清 → 确认 → 上传创建
+    this.setData({ processing: true, status: 'pending' });
+    this.runPreviewAndCreate();
+  },
+
+  /** 执行 preview→clarify→plan 确认循环；确认后走 doCreate */
+  async runPreviewAndCreate() {
+    const history = [];                 // 已累积澄清问答，发给后端作上下文
+    this._clarifyResolve = null;
+    this._planResolve = null;
+    this._proceedCreate = false;
+    try {
+      for (;;) {
+        const res = await app.request('/api/tasks/preview', 'POST', {
+          description: this.data.description,
+          clarify_history: history,
+        });
+        if (res.type === 'clarify') {
+          // 渲染澄清问题，等待用户填写
+          await new Promise((resolve) => {
+            this._clarifyResolve = resolve;
+            this.setData({
+              showClarifyPopup: true,
+              clarifyQuestions: res.questions || [],
+              clarifySelect: {},
+              clarifyText: {},
+            });
+          });
+          // 用户提交的答案并入 history
+          const answers = this._clarifyAnswer || [];
+          answers.forEach((a) => history.push({ key: a.key, question: a.question, answer: a.answer }));
+          this._clarifyAnswer = null;
+          if (this._previewCancelled) { this._previewCancelled = false; return; }
+          continue;
+        }
+        // type === 'plan'
+        await new Promise((resolve) => {
+          this._planResolve = resolve;
+          this.setData({ showPlanConfirm: true, planSteps: (res.steps || []) });
+        });
+        break;
+      }
+      if (!this._proceedCreate) { this.setData({ processing: false }); return; }
+      await this.doCreateNormal();
+    } catch (e) {
+      // 网络失败或 422 等
+      this.setData({ processing: false, status: '' });
+      wx.showToast({ title: (e && e.detail) || '预检失败，请重试', icon: 'none' });
+    }
+  },
+
+  /** clarify：select 单选 */
+  onClarifySelect(e) {
+    const { key, option } = e.currentTarget.dataset;
+    this.setData({ [`clarifySelect.${key}`]: option });
+  },
+
+  /** clarify：text 输入 */
+  onClarifyTextInput(e) {
+    const key = e.currentTarget.dataset.key;
+    this.setData({ [`clarifyText.${key}`]: e.detail.value });
+  },
+
+  /** clarify：提交本轮答案，进入下一轮 preview */
+  submitClarifyStep() {
+    const answers = (this.data.clarifyQuestions || []).map((q) => {
+      const val = q.input === 'select'
+        ? (this.data.clarifySelect[q.key] || '')
+        : (this.data.clarifyText[q.key] || '').trim();
+      return { key: q.key, question: q.question, answer: val };
+    });
+    this.setData({ showClarifyPopup: false });
+    this._clarifyAnswer = answers;
+    if (this._clarifyResolve) { const r = this._clarifyResolve; this._clarifyResolve = null; r(); }
+  },
+
+  /** clarify：取消 */
+  closeClarifyPopup() {
+    this.setData({ showClarifyPopup: false });
+    this._previewCancelled = true;
+    if (this._clarifyResolve) { const r = this._clarifyResolve; this._clarifyResolve = null; r(); }
+  },
+
+  /** plan 确认：执行创建 */
+  onConfirmPlan() {
+    this._proceedCreate = true;
+    this.setData({ showPlanConfirm: false });
+    if (this._planResolve) { const r = this._planResolve; this._planResolve = null; r(); }
+  },
+
+  /** plan 取消 */
+  closePlanConfirm() {
+    this._proceedCreate = false;
+    this.setData({ showPlanConfirm: false });
+    if (this._planResolve) { const r = this._planResolve; this._planResolve = null; r(); }
+  },
+
+  /** v1.2.4 reuse 直提（预检不适用于重复处理场景的直接提交） */
+  async doCreateReuse() {
+    const uploadedIds = [];
     let taskCreated = false;
     try {
-      // 1. 串行循环上传所有文件，拿 file_ids（顺序 = 数组顺序 = 合并顺序）
       for (const f of this.data.files) {
         const uploadRes = await this.uploadFile(f.path);
         uploadedIds.push(uploadRes.file_id);
       }
-      // 2. 提交任务（file_ids 数组）
+      const taskRes = await app.request('/api/tasks/' + this.data.baseTaskId + '/reuse', 'POST', {
+        description: this.data.description,
+        file_ids: uploadedIds,
+      });
+      taskCreated = true;
+      this.setData({
+        taskId: taskRes.task_id,
+        status: 'pending',
+        canReuse: false,
+        baseTaskId: '',
+        baseResultName: '',
+        processing: false,
+      });
+      this.startPolling(taskRes.task_id);
+    } catch (e) {
+      if (!taskCreated && uploadedIds.length > 0) await this.cleanupUploadedFiles(uploadedIds);
+      this.setData({ processing: false, status: '' });
+      wx.showToast({ title: (e && e.detail) || '提交失败', icon: 'none' });
+    }
+  },
+
+  /** 正常分支：上传所有文件并创建任务（runPreviewAndCreate 确认后调用） */
+  async doCreateNormal() {
+    const uploadedIds = [];
+    let taskCreated = false;
+    try {
+      for (const f of this.data.files) {
+        const uploadRes = await this.uploadFile(f.path);
+        uploadedIds.push(uploadRes.file_id);
+      }
       const taskRes = await app.request('/api/tasks', 'POST', {
         file_ids: uploadedIds,
         description: this.data.description,
         original_filename: this.data.files[0].name
       });
-      taskCreated = true;    // 任务已创建，文件由 process_task 统一清理
-      this.setData({ taskId: taskRes.task_id, status: 'pending' });
-      // 3. 开始轮询
+      taskCreated = true;
+      this.setData({ taskId: taskRes.task_id, status: 'pending', processing: false });
       this.startPolling(taskRes.task_id);
     } catch (e) {
-      // 任务未创建成功：清理已上传但未使用的文件，避免孤儿文件
-      if (!taskCreated && uploadedIds.length > 0) {
-        await this.cleanupUploadedFiles(uploadedIds);
-      }
+      if (!taskCreated && uploadedIds.length > 0) await this.cleanupUploadedFiles(uploadedIds);
       this.setData({ processing: false, status: '' });
       wx.showToast({ title: (e && e.detail) || '提交失败', icon: 'none' });
     }

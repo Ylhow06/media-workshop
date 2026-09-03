@@ -596,3 +596,202 @@
   font-size: 26rpx;
   color: var(--text-muted);
 }
+
+/* ═══════════ v1.3：积分卡片 + 模型选择 ═══════════ */
+.section {
+  margin: 20rpx;
+  padding: 24rpx;
+  background: #fff;
+  border-radius: var(--radius-md);
+}
+
+.section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20rpx;
+}
+
+.status-badge {
+  font-size: 22rpx;
+  color: #52c41a;
+  background: rgba(82, 196, 26, 0.1);
+  padding: 4rpx 16rpx;
+  border-radius: 20rpx;
+}
+
+.credits-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 20rpx 20rpx 0;
+  padding: 28rpx 30rpx;
+  background: #fff;
+  border-radius: var(--radius-md);
+}
+
+.credits-left {
+  display: flex;
+  flex-direction: column;
+}
+
+.credits-label {
+  font-size: 26rpx;
+  color: var(--text-muted);
+}
+
+.credits-value {
+  font-size: 56rpx;
+  font-weight: 700;
+  color: var(--primary-color);
+}
+
+.checkin-btn {
+  font-size: 28rpx;
+  background: var(--primary-color);
+  color: #fff;
+  border-radius: 40rpx;
+  height: 64rpx;
+  line-height: 64rpx;
+  padding: 0 36rpx;
+}
+
+.checkin-btn.disabled,
+.checkin-btn[disabled] {
+  background: #ccc;
+  color: #fff;
+}
+
+.provider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 24rpx;
+  background: var(--bg-color);
+  border-radius: var(--radius-sm);
+}
+
+.provider-row-left {
+  display: flex;
+  flex-direction: column;
+}
+
+.provider-name {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: var(--text-color);
+}
+
+.provider-hint {
+  font-size: 24rpx;
+  color: var(--text-muted);
+  margin-top: 6rpx;
+}
+
+.provider-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  z-index: 1000;
+  display: flex;
+  align-items: flex-end;
+}
+
+.provider-sheet {
+  width: 100%;
+  background: #fff;
+  border-radius: 24rpx 24rpx 0 0;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.provider-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 30rpx 30rpx 10rpx;
+}
+
+.provider-sheet-title {
+  font-size: 34rpx;
+  font-weight: 600;
+}
+
+.provider-sheet-close {
+  font-size: 30rpx;
+  color: var(--text-muted);
+  padding: 0 10rpx;
+}
+
+.provider-sheet-hint {
+  font-size: 24rpx;
+  color: var(--text-muted);
+  padding: 0 30rpx 20rpx;
+  line-height: 1.5;
+}
+
+.provider-list {
+  max-height: 50vh;
+  padding: 0 30rpx;
+}
+
+.provider-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 20rpx;
+  border-bottom: 1rpx solid var(--border-color, #eee);
+}
+
+.provider-item.active {
+  background: rgba(64, 150, 255, 0.06);
+  border-radius: var(--radius-sm);
+}
+
+.provider-item-main {
+  display: flex;
+  align-items: center;
+}
+
+.provider-item-name {
+  font-size: 30rpx;
+  color: var(--text-color);
+}
+
+.provider-item-tag {
+  font-size: 20rpx;
+  padding: 2rpx 12rpx;
+  border-radius: 16rpx;
+  margin-left: 14rpx;
+}
+
+.provider-item-tag.free {
+  color: #52c41a;
+  background: rgba(82, 196, 26, 0.12);
+}
+
+.provider-item-tag.paid {
+  color: var(--primary-color);
+  background: rgba(64, 150, 255, 0.12);
+}
+
+.provider-item-tag.fee {
+  color: #fa8c16;
+  background: rgba(250, 140, 22, 0.12);
+}
+
+.provider-item-check {
+  color: var(--primary-color);
+  font-size: 32rpx;
+  font-weight: 700;
+}
+
+.provider-done-btn {
+  margin: 24rpx 30rpx;
+  background: var(--primary-color);
+  color: #fff;
+  height: 84rpx;
+  line-height: 84rpx;
+  font-size: 30rpx;
+  border-radius: var(--radius-sm);
+  padding: 0;
+}

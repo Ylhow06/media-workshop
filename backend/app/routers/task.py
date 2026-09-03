@@ -12,7 +12,6 @@ from app.config import settings
 from app.database import get_db
 from app.models.user import User
 from app.models.task import Task
-from app.models.api_key import APIKey
 from app.models.task_file import TaskFile
 from app.schemas.task import (
     TaskCreate,
@@ -162,21 +161,15 @@ async def create_task(
     user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
-    """提交处理任务 — 校验 API Key → 创建任务 + task_files → 入队 arq"""
-    # 1. 服务可用性校验（不变）
-    api_key_record = db.query(APIKey).filter_by(user_id=user.id).first()
-    service_mode = api_key_record.service_mode if api_key_record else None
-    if service_mode is None:
-        service_mode = "deepseek" if api_key_record else "agnes"
-
-    if service_mode == "deepseek":
-        if not api_key_record or not api_key_record.encrypted_key:
-            raise HTTPException(status_code=400, detail="请先在'我的'页面配置 API Key")
-    elif service_mode == "agnes":
-        if not settings.has_agnes_key:
-            raise HTTPException(status_code=503, detail="免费模型服务暂未开放，请联系管理员")
-    else:
-        raise HTTPException(status_code=500, detail="服务配置异常")
+    """提交处理任务（v1.3）：按 user.provider_id 校验可用模型 → 创建任务 + task_files → 入队 arq"""
+    # 1. 服务可用性校验（v1.3：按 user.provider_id 选模型，不再读 APIKey。
+    #    实际模型由 process_task 运行时解析；此处仅确认至少一个可用模型可放行）
+    pid = user.provider_id or settings.DEFAULT_PROVIDER_ID
+    spec = providers_config.get_provider(pid)
+    if not (spec and spec.enabled and spec.api_key.strip()):
+        spec = providers_config.get_default()
+    if not (spec and spec.enabled and spec.api_key.strip()):
+        raise HTTPException(status_code=503, detail="AI 模型服务暂不可用，请稍后再试")
 
     # 2. 解析 file_ids（v1.2.0：file_ids 优先；v1.1.3：file_id 兼容）
     file_ids = req.file_ids if req.file_ids else ([req.file_id] if req.file_id else [])

@@ -155,4 +155,55 @@
       </scroll-view>
     </view>
   </view>
+
+  <!-- v1.3：预检澄清弹窗（缺必要参数时 AI 追问） -->
+  <view class="clarify-mask" wx:if="{{showClarifyPopup}}">
+    <view class="clarify-sheet">
+      <view class="clarify-header">
+        <text class="clarify-title">还需确认几个信息</text>
+        <text class="clarify-close" bindtap="closeClarifyPopup">✕</text>
+      </view>
+      <scroll-view class="clarify-body" scroll-y>
+        <view class="clarify-q" wx:for="{{clarifyQuestions}}" wx:key="key" wx:for-item="q">
+          <text class="clarify-q-text">{{q.question}}</text>
+          <view class="clarify-options" wx:if="{{q.input === 'select'}}">
+            <view
+              class="clarify-option {{clarifySelect[q.key] === opt ? 'active' : ''}}"
+              wx:for="{{q.options}}"
+              wx:key="*this"
+              wx:for-item="opt"
+              bindtap="onClarifySelect"
+              data-key="{{q.key}}"
+              data-option="{{opt}}"
+            >{{opt}}</view>
+          </view>
+          <input
+            wx:else
+            class="clarify-text"
+            data-key="{{q.key}}"
+            bindinput="onClarifyTextInput"
+            placeholder="请输入"
+          />
+        </view>
+      </scroll-view>
+      <button class="clarify-next" bindtap="submitClarifyStep">下一步</button>
+    </view>
+  </view>
+
+  <!-- v1.3：plan 确认弹窗（预检通过后展示预期步骤） -->
+  <view class="plan-mask" wx:if="{{showPlanConfirm}}">
+    <view class="plan-modal">
+      <view class="plan-header">
+        <text class="plan-title">AI 将按以下步骤处理</text>
+      </view>
+      <scroll-view class="plan-body" scroll-y>
+        <view class="plan-step" wx:for="{{planSteps}}" wx:key="index">
+          <text class="plan-step-no">{{index + 1}}.</text>
+          <text class="plan-step-op">{{item.operation}}</text>
+        </view>
+      </scroll-view>
+      <button class="plan-confirm" bindtap="onConfirmPlan">确认处理</button>
+      <view class="plan-cancel" bindtap="closePlanConfirm">取消</view>
+    </view>
+  </view>
 </view>
