@@ -268,32 +268,47 @@ class TestReverse:
 
     @pytest.mark.asyncio
     async def test_reverse_segmented_over_threshold_with_audio(self, ffmpeg_dirs):
-        """长视频（>SEGMENT 阈值）有音轨 → 自动分段倒放命令序列（不再拒倒）"""
+        """长视频（>SEGMENT 阈值）有音轨 → 先切段再逐段倒放命令序列（v1.3 修正版）"""
         import math
         upload_dir, result_dir, test_input = ffmpeg_dirs
         with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
             mock_probe.return_value = {"duration": 120.0, "has_audio": True}
-            # 直接调用真实 build（多命令），不走单命令 wrapper
             commands, out, temp_files = await _fs.build_ffmpeg_command(
                 [test_input], result_dir, self.TASK_ID,
                 "reverse", {},
             )
         seg = settings.REVERSE_SEGMENT_SECONDS
         seg_count = math.ceil(120 / seg)  # ceil(120/45)=3
-        # 命令数 = 段数(逐段画面reverse) + 1 concat(silent) + 1 音频areverse + 1 合并
-        assert len(commands) == seg_count + 3
-        # 首条：无声段画面 reverse
-        assert "reverse" in commands[0] and "-an" in commands[0]
+        # v1.3：每段 2 条命令（切 seg + reverse rseg）+ concat(silent) + areverse + 合并
+        assert len(commands) == 2 * seg_count + 3
+        # 首条是「切段」：输出端 seek（-ss 在 -i 后）、-an、无 reverse
+        first = commands[0]
+        assert "-ss" in first and first.index("-ss") > first.index("-i")
+        assert "-an" in first and "reverse" not in first
+        # 逐段 reverse 命令存在于序列中（注意 areverse 也含子串 reverse，故统计 -vf reverse）
         joined = " ".join(" ".join(c) for c in commands)
+        assert joined.count("-vf reverse") == seg_count
         assert "areverse" in joined
         assert out.endswith(".mp4")
-        # 中间段文件与 concat 列表归 temp_files
-        assert any(tf.endswith(f"_rseg1.mp4") for tf in temp_files)
+        # 中间段文件（seg/rseg）与 concat 列表归 temp_files
+        assert any(tf.endswith("_seg1.mp4") for tf in temp_files)
+        assert any(tf.endswith("_rseg1.mp4") for tf in temp_files)
         assert any(tf.endswith(".txt") for tf in temp_files)
+        # concat 列表内容必须是绝对路径：concat demuxer 相对「列表文件目录」解析，
+        # 相对路径（尤其 Windows 下 ./data/results\）会叠前缀导致找不到文件（真实故障）
+        concat_list = next(tf for tf in temp_files if tf.endswith(".txt"))
+        with open(concat_list, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+        assert lines, "concat 列表不应为空"
+        for ln in lines:
+            target = ln.strip()
+            assert target.startswith("file '"), f"concat 行格式异常: {ln}"
+            path = target[len("file '"):].rstrip("'")
+            assert os.path.isabs(path), f"concat 列表项应为绝对路径: {path}"
 
     @pytest.mark.asyncio
     async def test_reverse_segmented_over_threshold_no_audio(self, ffmpeg_dirs):
-        """长视频（>SEGMENT）无音轨 → 分段 + concat 直接输出，无音频命令"""
+        """长视频（>SEGMENT）无音轨 → 先切再反 + concat 直接输出，无音频命令"""
         import math
         upload_dir, result_dir, test_input = ffmpeg_dirs
         with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
@@ -304,10 +319,11 @@ class TestReverse:
             )
         seg = settings.REVERSE_SEGMENT_SECONDS
         seg_count = math.ceil(100 / seg)  # ceil(100/45)=3
-        # 命令数 = 段数 + 1 concat(直接输出最终结果)
-        assert len(commands) == seg_count + 1
+        # v1.3：切段 seg_count + reverse seg_count + 1 concat(直接输出最终结果)
+        assert len(commands) == 2 * seg_count + 1
         joined = " ".join(" ".join(c) for c in commands)
         assert "areverse" not in joined
+        assert joined.count("reverse") == seg_count
         # 末条 concat 直接输出最终结果
         assert out in commands[-1]
 

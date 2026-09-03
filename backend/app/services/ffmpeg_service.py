@@ -440,14 +440,17 @@ async def _build_reverse_segmented(
 ):
     """长视频自动分段倒放（内存友好），返回命令序列 + 中间文件。
 
-    策略（方案A：分两路合成，保证音画同步、时长一致）：
-      1. 逐段画面倒放：对原视频从 start_i 起截取 <=SEGMENT 秒并用 reverse 倒画面，
-         输出无声段 rseg_i（单步完成切分+倒放，段长受限内存可控）
-      2. 倒序 concat：将 rseg_N..rseg_1 统一重编码拼成倒放的无声视频 silent
-      3. 音频整段 areverse（内存极小）输出 audio_rev
-      4. 合并倒放无声视频 + 倒放音频 → 最终 output_path
+    策略（v1.3 修正版：先切段、再逐段倒放，避免 seek 与 reverse 同命令内容错乱）：
+      1. 把源切成 N 段正序干净片段 seg_i（输出端 seek：-ss/-t 放 -i 后，精确裁剪、不 reverse）
+      2. 对每段 seg_i 单独 reverse → 倒放段 rseg_i（作用在时长确定、干净的片段上）
+      3. 倒序 concat：将 rseg_N..rseg_1 统一重编码拼成倒放的无声视频 silent
+      4. 音频整段 areverse（内存极小）输出 audio_rev
+      5. 合并倒放无声视频 + 倒放音频 → 最终 output_path
 
-    无音轨视频仅走 1+2，命令 2 直接输出到 output_path。
+    无音轨视频仅走 1+2+3，concat 直接输出到 output_path。
+
+    旧实现将「-ss 前置 input-seek + reverse」放同一命令，实测在部分 ffmpeg/源上会
+    读串到文件末尾，导致各段内容错乱、时长不一（画面只剩末段）。故拆成两步。
 
     Returns:
         (commands: list[list[str]], temp_files: list[str])
@@ -460,29 +463,47 @@ async def _build_reverse_segmented(
     commands: list[list[str]] = []
     temp_files: list[str] = []
 
-    # 1. 逐段画面倒放（无声）
-    rsegs: list[str] = []
+    # 1. 切 N 段正序片段 seg_i（输出端 seek 精确裁剪，纯剪切重编码，不含 reverse）
+    segs: list[str] = []
     for i in range(1, num + 1):
         start = (i - 1) * seg
+        seg_dur = min(seg, max(duration - start, 0.0))  # 末段可能不足 seg
+        seg_path = f"{prefix_root}_seg{i}.mp4"
+        segs.append(seg_path)
+        temp_files.append(seg_path)
+        commands.append([
+            "ffmpeg", "-y",
+            "-i", inp,
+            "-ss", f"{start}", "-t", f"{seg_dur}",
+            "-an",
+            "-c:v", "libx264", "-crf", "18", "-preset", "fast",
+            seg_path,
+        ])
+
+    # 2. 对每段单独 reverse → 倒放段 rseg_i（作用在时长确定、内容干净的片段上）
+    rsegs: list[str] = []
+    for i, seg_path in enumerate(segs, 1):
         rseg_path = f"{prefix_root}_rseg{i}.mp4"
         rsegs.append(rseg_path)
         temp_files.append(rseg_path)
         commands.append([
             "ffmpeg", "-y",
-            "-ss", f"{start}",
-            "-i", inp,
-            "-t", f"{seg}",
+            "-i", seg_path,
             "-vf", "reverse",
             "-an",
             "-c:v", "libx264", "-crf", "18", "-preset", "fast",
             rseg_path,
         ])
 
-    # 2. 倒序 concat 拼成倒放无声视频（无音轨时即最终结果）
+    # 3. 倒序 concat 拼成倒放无声视频（无音轨时即最终结果）
+    #    concat demuxer 会把列表内 file 路径相对「列表文件所在目录」解析；
+    #    而 output_path/RESULT_DIR 在 Windows 下可能是相对路径（./data/results\），
+    #    若列表内容也写相对路径会再叠一层前缀（如 ./data/results\./data/results\...）
+    #    → 找不到文件。故列表内统一写绝对路径。
     concat_list = os.path.join(directory, f"{prefix_root.rsplit(os.sep, 1)[-1]}_concat.txt")
     with open(concat_list, "w", encoding="utf-8") as f:
         for rp in reversed(rsegs):
-            f.write(f"file '{rp}'\n")
+            f.write(f"file '{os.path.abspath(rp)}'\n")
     temp_files.append(concat_list)
 
     if has_audio:
