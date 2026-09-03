@@ -22,10 +22,14 @@ from app.schemas.task import (
     TaskListResponse,
     TaskCreateResponse,
     TaskReuseCreate,
+    TaskPreviewRequest,
+    TaskPreviewResponse,
 )
 from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.tasks import get_arq_pool
 from app.services.ffmpeg_service import detect_kind
+from app.services.planner import preview_plan
+from app.services.provider_config import providers_config
 
 
 def _sanitize_ffmpeg(cmd: str | None, input_paths: list[str], result_path: str | None) -> str | None:
@@ -100,6 +104,43 @@ def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
 
 
 router = APIRouter(prefix="/api/tasks", tags=["任务管理"])
+
+
+def _resolve_preview_provider(user: User) -> str | None:
+    """按 user.provider_id 解析生效 provider_id（不可用降级默认免费）。"""
+    pid = user.provider_id or settings.DEFAULT_PROVIDER_ID
+    spec = providers_config.get_provider(pid)
+    if spec and spec.enabled and spec.api_key.strip():
+        return pid
+    default = providers_config.get_default()
+    if default and default.enabled and default.api_key.strip():
+        return default.provider_id
+    return None
+
+
+@router.post("/preview", response_model=TaskPreviewResponse)
+async def preview_task(
+    req: TaskPreviewRequest,
+    user: User = Depends(get_current_user),
+):
+    """执行前预检（阶段6）：AI 判断需求是可规划(plan)还是需澄清(clarify)。不创建任务。
+
+    - 缺关键参数 → 返回 type=clarify + questions（前端追问后追加 clarify_history 再调）
+    - 信息齐全 → 返回 type=plan + steps（底层 operation 列表，仅预览用）
+    """
+    provider_id = _resolve_preview_provider(user)
+    if provider_id is None:
+        raise HTTPException(status_code=503, detail="AI 服务暂不可用，请稍后再试")
+    try:
+        result = await preview_plan(
+            provider_id, req.description, req.clarify_history
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except Exception:
+        raise HTTPException(status_code=503, detail="AI 服务暂时不可用，请稍后再试")
+    # discriminated union 自动按 type 序列化为 plan/clarify
+    return result
 
 
 @router.post("", response_model=TaskCreateResponse, status_code=201)

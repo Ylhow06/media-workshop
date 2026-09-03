@@ -1,14 +1,14 @@
-"""管线规划模块（v1.3）：plan 拆解、纠错 replan。
+"""管线规划模块（v1.3）：plan 拆解、纠错 replan、预检澄清（阶段6）。
 
 复用 llm_service（低层 OpenAI 兼容调用）。planner 负责业务语义：
 - 组装 user message（文件列表 + 用户描述）
-- 用现有 23 个 operation tool（prompts.TOOLS）让 AI 一次返回多个 tool_calls
-  （数组顺序即执行顺序）→ 映射为有序 steps [{operation, params}]
+- 用 8 个通用 tool（prompts.TOOLS，阶段5 由 23 operation 合并而来）让 AI
+  一次返回多个 tool_calls（数组顺序即执行顺序）
+- 每个 tool_call 是「通用 tool + action + params」，经 tool_mapping.resolve
+  映射回底层 operation 有序 steps [{operation, params}]，供执行器使用
 - 无 tool_call（AI 表示暂不支持等）→ 抛 ValueError(UNSUPPORTED_MESSAGE)
-
-stage3 阶段先用 23 个 operation tool 拆 plan（返回底层 operation）；
-Tool 层重构（stage5，23→8 通用 + tool_mapping）再改 prompts.TOOLS 与映射，
-planner 的执行语义不变（plan 仍存底层 operation）。
+- 阶段6：preview_plan 用专用 preview_response tool 做执行前预检
+  （可规划 plan / 需澄清 clarify）
 """
 
 import json
@@ -143,3 +143,150 @@ async def replan_operation(
         raise ValueError(UNSUPPORTED_MESSAGE)
     logger.info("planner replan 产出 %d 步剩余 steps", len(steps))
     return steps
+
+
+# ═══════════════════ 预检澄清（阶段6） ═════════════════════════════
+
+# 8 个通用 tool 名与 action 简表（preview 系统提示用）
+_PREVIEW_TOOL_GUIDE = (
+    "codec(format/compress/extract_audio/resolution); "
+    "timeline(trim/speed/reverse); transform(rotate/flip/crop); "
+    "overlay(watermark/image_watermark/subtitle); "
+    "audio_effect(volume/pitch/denoise); video_enhance(enhance/denoise); "
+    "combine(merge_videos/merge_audios/mix_audio); "
+    "audio_track(replace/add_track/remove)"
+)
+
+_PREVIEW_SYSTEM = (
+    "你是多媒体处理任务的预检助手。用户将给出一个处理需求（可能附上下文），"
+    "你需要判断该需求的关键执行参数是否明确。"
+    "\n可用子操作：\n" + _PREVIEW_TOOL_GUIDE +
+    "\n\n规则：\n"
+    "- 若所有关键参数都已明确，输出 decision=plan，并给出按顺序执行的 steps"
+    "（每步 tool+action+params）。单步即可完成则只给 1 步。\n"
+    "- 若缺少执行所必需的关键参数（如压缩要目标质量/大小、加水印要水印文字与位置、"
+    "变速要倍速等），输出 decision=clarify，列出最多 3 个最关键的澄清问题。\n"
+    "- clarify 的每个 question 需给唯一 key、面向用户的中文问题 question、输入形式 "
+    "input(text 自由文本 / select 下拉) 与 options(select 时的候选项)。\n"
+    "- steps 的 params 不要包含 action 字段；action 单列在 step 顶层。"
+)
+
+# 预检专用工具（结构化：一次 tool_call 表达 plan 或 clarify）
+PREVIEW_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "preview_response",
+        "description": "返回预检结论：信息齐全给 plan(步骤)，缺必要参数给 clarify(澄清问题)",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "decision": {
+                    "type": "string",
+                    "enum": ["plan", "clarify"],
+                    "description": "plan=可直接执行；clarify=需先澄清",
+                },
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": {"type": "string", "enum": [
+                                "codec", "timeline", "transform", "overlay",
+                                "audio_effect", "video_enhance", "combine", "audio_track"]},
+                            "action": {"type": "string"},
+                            "params": {"type": "object"},
+                        },
+                        "required": ["tool", "action"],
+                    },
+                    "description": "[decision=plan] 按顺序的步骤",
+                },
+                "questions": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "key": {"type": "string"},
+                            "question": {"type": "string"},
+                            "input": {"type": "string", "enum": ["text", "select"]},
+                            "options": {"type": "array", "items": {"type": "string"}},
+                        },
+                        "required": ["key", "question", "input"],
+                    },
+                    "description": "[decision=clarify] 需澄清的问题（最多3个）",
+                },
+            },
+            "required": ["decision"],
+        },
+    },
+}
+
+
+async def preview_plan(
+    provider_id: str,
+    description: str,
+    clarify_history: list[dict] | None = None,
+) -> dict:
+    """执行前预检：AI 判断需求是可规划(plan)还是需澄清(clarify)。
+
+    Args:
+        provider_id: 平台内置模型 provider_id
+        description: 用户任务描述
+        clarify_history: 前端追加的澄清回答上下文（列表，保留返回给用户）
+
+    Returns:
+        {"type": "plan", "steps": [{"operation", "params"}, ...]} 或
+        {"type": "clarify", "questions": [...]}
+
+    Raises:
+        ValueError: AI 未返回有效 preview_response / 解析失败
+    """
+    user_msg = f"用户需求: {description}"
+    if clarify_history:
+        # 说明式澄清为增量确认：保留用户上下文，避免 AI 反复问同一问题
+        user_msg += (
+            "\n\n用户补充/澄清：\n"
+            + json.dumps(clarify_history, ensure_ascii=False)
+        )
+
+    messages = [
+        {"role": "system", "content": _PREVIEW_SYSTEM},
+        {"role": "user", "content": user_msg},
+    ]
+    result = await chat_completions(
+        provider_id, messages, tools=[PREVIEW_TOOL], tool_choice="auto"
+    )
+
+    if not result.tool_calls:
+        text = (result.message or "").strip()
+        raise ValueError(text or UNSUPPORTED_MESSAGE)
+
+    fn = (result.tool_calls[0] or {}).get("function", {}) or {}
+    if fn.get("name") != "preview_response":
+        raise ValueError("AI 预检返回异常")
+    try:
+        args = json.loads(fn.get("arguments") or "{}")
+    except (json.JSONDecodeError, TypeError):
+        raise ValueError("AI 预检返回解析失败")
+
+    decision = args.get("decision")
+    if decision == "plan":
+        steps_out: list[dict] = []
+        for step in args.get("steps") or []:
+            tool = step.get("tool")
+            action = step.get("action")
+            params = step.get("params") or {}
+            if not isinstance(params, dict):
+                params = {}
+            operation, op_params = resolve_tool(tool, action, params)
+            steps_out.append({"operation": operation, "params": op_params})
+        if not steps_out:
+            raise ValueError(UNSUPPORTED_MESSAGE)
+        logger.info("preview 判定可规划：%d 步", len(steps_out))
+        return {"type": "plan", "steps": steps_out}
+    if decision == "clarify":
+        questions = args.get("questions") or []
+        if not questions:
+            raise ValueError("AI 预检未给出澄清问题")
+        logger.info("preview 判定需澄清：%d 个问题", len(questions))
+        return {"type": "clarify", "questions": questions}
+    raise ValueError("AI 预检 decision 非法")

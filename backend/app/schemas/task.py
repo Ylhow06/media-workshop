@@ -81,3 +81,41 @@ class TaskCreateResponse(BaseModel):
     """任务提交成功响应"""
     task_id: str
     status: str
+
+
+# ═══════════ 阶段6：预检澄清（不创建真实任务） ═══════════
+
+class TaskPreviewRequest(BaseModel):
+    """执行前预检请求（阶段6）"""
+    description: str
+    clarify_history: list[dict] | None = None   # 前端追加的澄清上下文
+
+
+class PreviewQuestion(BaseModel):
+    """预检需澄清的问题（前端渲染用）"""
+    key: str
+    question: str
+    input: str = "text"                       # text | select
+    options: list[str] | None = None          # select 时的候选项
+
+
+class PreviewStep(BaseModel):
+    """预检返回的可规划步骤（底层 operation）"""
+    operation: str
+    params: dict = {}
+
+
+class TaskPreviewPlan(BaseModel):
+    """预检：可直接规划"""
+    type: str = "plan"
+    steps: list[PreviewStep]
+
+
+class TaskPreviewClarify(BaseModel):
+    """预检：需澄清"""
+    type: str = "clarify"
+    questions: list[PreviewQuestion]
+
+
+# 用 discriminated union 表达 plan/clarify 两种结果
+TaskPreviewResponse = TaskPreviewPlan | TaskPreviewClarify
