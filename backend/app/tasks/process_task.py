@@ -29,6 +29,7 @@ from app.database import SessionLocal
 from app.models.task import Task
 from app.models.task_file import TaskFile
 from app.models.user import User
+from app.services import credit_service
 from app.services.planner import plan_operation, replan_operation
 from app.services.provider_config import providers_config
 from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg, detect_kind
@@ -92,16 +93,27 @@ def _cleanup_inputs(input_paths: list[str], temp_files: list[str]):
 
 
 def _resolve_effective_provider_id(db, task: Task) -> str | None:
-    """按 task.user.provider_id 解析生效的 provider_id（去 APIKey）。
+    """按 task.user.provider_id 解析生效的 provider_id（去 APIKey，v1.3）。
 
-    用户所选 provider 不存在/停用/无可用 Key → 降级默认免费模型（provider_config 保证
-    默认模型 enabled）。返回 None 表示无任何可用模型（无法调用 AI）。
+    降级规则（与协议 V4 一致）：
+    - 所选 provider 不存在/停用/无可用 Key → 降级默认免费模型
+    - 所选为付费 provider 但积分余额不足（<= CREDIT_DOWNGRADE_THRESHOLD）→ 降级默认免费
+    返回 None 表示无任何可用模型（无法调用 AI）。
     """
     user = db.query(User).filter_by(id=task.user_id).first()
     pid = (user.provider_id if user and user.provider_id else None) or settings.DEFAULT_PROVIDER_ID
 
     spec = providers_config.get_provider(pid)
     if spec and spec.enabled and spec.api_key.strip():
+        # 付费 provider 余额不足 → 降级默认免费
+        if user is not None and credit_service.is_paid_and_insufficient(user, spec):
+            default = providers_config.get_default()
+            if default and default.enabled and default.api_key.strip():
+                logger.warning(
+                    f"task {task.task_id} 的付费 provider {pid} 积分不足，降级默认免费 "
+                    f"{default.provider_id}"
+                )
+                return default.provider_id
         return pid
 
     # 降级默认免费模型
@@ -151,11 +163,26 @@ async def process_media_task(ctx, task_id: str):
         task.current_step = 0
         db.commit()
 
+        # 4b. 计费回调：每次 LLM 调用（plan）后按 usage×credit_multiplier 扣分。
+        #     计费失败只记日志，不阻断任务主流程。
+        spec = providers_config.get_provider(provider_id)
+
+        def _on_usage(usage: dict) -> None:
+            try:
+                if spec is not None:
+                    credit_service.deduct_usage(
+                        db, task.user_id, spec, usage, task_id=task.task_id
+                    )
+            except Exception as e:
+                logger.warning("task %s 计费失败: %s", task.task_id, e)
+
         # 5. planner 拆 plan（瞬时失败重试 1 次）
         steps = None
         for attempt in range(2):
             try:
-                steps = await plan_operation(provider_id, task.task_description, filenames)
+                steps = await plan_operation(
+                    provider_id, task.task_description, filenames, on_usage=_on_usage
+                )
                 break
             except Exception as e:
                 if attempt == 1:
@@ -219,6 +246,7 @@ async def process_media_task(ctx, task_id: str):
                 new_pending = await _try_replan(
                     db, task, provider_id, pending, 0, operation, str(e),
                     input_paths, temp_files, intermediate,
+                    on_usage=_on_usage,
                 )
                 if new_pending is None:
                     return
@@ -248,6 +276,7 @@ async def process_media_task(ctx, task_id: str):
                 new_pending = await _try_replan(
                     db, task, provider_id, pending, 0, operation, step_err,
                     input_paths, temp_files, intermediate,
+                    on_usage=_on_usage,
                 )
                 if new_pending is None:
                     return
@@ -301,8 +330,12 @@ async def _try_replan(
     db, task, provider_id: str, pending: list, failed_idx: int,
     failed_operation: str, error: str,
     input_paths, temp_files, intermediate,
+    on_usage=None,
 ) -> list | None:
     """调用 AI 重规划剩余 steps。失败返回 None（已标记任务失败 + 清理）。
+
+    Args:
+        on_usage: 可选 usage 回调（计费），透传给 replan_operation
 
     Returns:
         list: 新的剩余 steps；None 表示 replan 失败，任务已标记 failed
@@ -311,6 +344,7 @@ async def _try_replan(
         new_pending = await replan_operation(
             provider_id, task.task_description, _filenames_from_task(db, task),
             pending, failed_idx, failed_operation, error,
+            on_usage=on_usage,
         )
     except Exception as rerr:
         _fail_task(db, task, f"任务重规划失败: {rerr}")

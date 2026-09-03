@@ -16,10 +16,13 @@
 """
 
 from dataclasses import dataclass, field
+import logging
 
 import httpx
 
 from app.services.provider_config import providers_config
+
+logger = logging.getLogger(__name__)
 
 # 单次请求超时（与原 deepseek/agnes service 一致）
 _REQUEST_TIMEOUT = 30.0
@@ -55,6 +58,7 @@ async def chat_completions(
     messages: list[dict],
     tools: list[dict] | None = None,
     tool_choice: str = "auto",
+    on_usage=None,
 ) -> LLMResult:
     """调用 OpenAI 兼容 /chat/completions，按 provider_id 路由。
 
@@ -63,6 +67,8 @@ async def chat_completions(
         messages: OpenAI messages 列表（上层组装 system/user 等）
         tools: OpenAI tools 定义（可选；需 function calling 时传入）
         tool_choice: "auto" | "none" | {"type": "function", ...}
+        on_usage: 可选回调 on_usage(usage)；响应含 usage 时触发，供上层计费
+            （本层不感知积分/用户，由上层注入 credit_service.deduct）
 
     Returns:
         LLMResult(tool_calls, usage, message)
@@ -103,4 +109,10 @@ async def chat_completions(
         result.tool_calls = msg.get("tool_calls", []) or []
         result.message = msg.get("content")
     result.usage = data.get("usage")  # 无 usage 时置 None（上层按免费处理）
+    if on_usage and result.usage:
+        try:
+            on_usage(result.usage)
+        except Exception as e:  # 计费失败不应阻断主流程，但需上抛由上层处理
+            logger.warning("on_usage 回调失败: %s", e)
+            raise
     return result

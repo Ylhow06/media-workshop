@@ -12,6 +12,8 @@ from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.models.user import User
 from app.routers.auth import _check_agreement_status
 from app.schemas.auth import UserInfo
+from app.schemas.credit import ProviderSwitchRequest, ProviderSwitchResponse
+from app.services.provider_config import providers_config
 
 router = APIRouter(prefix="/api/user", tags=["用户"])
 
@@ -105,4 +107,31 @@ async def upload_avatar(
         id=user.id,
         nickname=user.nickname,
         avatar_url=user.avatar_url,
+    )
+
+
+@router.post("/provider", response_model=ProviderSwitchResponse)
+async def switch_provider(
+    req: ProviderSwitchRequest,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """切换所选 AI 模型（v1.3）。仅写入 user.provider_id，不涉及真实任务计费。
+
+    Raises:
+        404: provider 不存在
+        503: provider 未启用/无可用 Key
+    """
+    spec = providers_config.get_provider(req.provider_id)
+    if spec is None:
+        raise HTTPException(status_code=404, detail=f"模型不存在: {req.provider_id}")
+    if not spec.enabled or not spec.api_key.strip():
+        raise HTTPException(status_code=503, detail=f"模型暂不可用: {req.provider_id}")
+
+    user.provider_id = spec.provider_id
+    db.commit()
+    return ProviderSwitchResponse(
+        provider_id=spec.provider_id,
+        name=spec.name,
+        is_free=spec.is_free,
     )

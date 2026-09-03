@@ -10,7 +10,7 @@ from uvicorn.logging import AccessFormatter, DefaultFormatter
 
 from app.config import settings
 from app.database import init_db
-from app.routers import auth, upload, task, api_key, download, user, agreement
+from app.routers import auth, upload, task, api_key, download, user, agreement, credit
 from app.seed_data import AGREEMENT_SEEDS
 from app.tasks import init_arq_pool, close_arq_pool
 
@@ -117,6 +117,7 @@ app.include_router(api_key.router)
 app.include_router(download.router)
 app.include_router(user.router)
 app.include_router(agreement.router)
+app.include_router(credit.router)
 
 # ── 手动注册 /docs（替换默认 CDN 为国内可访问的 bootcdn） ──
 if enable_docs:

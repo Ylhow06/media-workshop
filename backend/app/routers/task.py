@@ -28,6 +28,7 @@ from app.schemas.task import (
 from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.tasks import get_arq_pool
 from app.services.ffmpeg_service import detect_kind
+from app.services import credit_service
 from app.services.planner import preview_plan
 from app.services.provider_config import providers_config
 
@@ -122,18 +123,30 @@ def _resolve_preview_provider(user: User) -> str | None:
 async def preview_task(
     req: TaskPreviewRequest,
     user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ):
-    """执行前预检（阶段6）：AI 判断需求是可规划(plan)还是需澄清(clarify)。不创建任务。
+    """执行前预检（阶段6/7）：AI 判断需求是可规划(plan)还是需澄清(clarify)。不创建任务。
 
     - 缺关键参数 → 返回 type=clarify + questions（前端追问后追加 clarify_history 再调）
     - 信息齐全 → 返回 type=plan + steps（底层 operation 列表，仅预览用）
+    - 预检也是 LLM 调用，按 provider 倍率扣分（阶段7，付费模型才扣）
     """
     provider_id = _resolve_preview_provider(user)
     if provider_id is None:
         raise HTTPException(status_code=503, detail="AI 服务暂不可用，请稍后再试")
+    spec = providers_config.get_provider(provider_id)
+
+    def _on_usage(usage: dict) -> None:
+        try:
+            if spec is not None:
+                credit_service.deduct_usage(db, user.id, spec, usage)
+        except Exception:
+            # 计费失败不阻断预检
+            pass
+
     try:
         result = await preview_plan(
-            provider_id, req.description, req.clarify_history
+            provider_id, req.description, req.clarify_history, on_usage=_on_usage
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))

@@ -61,6 +61,7 @@ async def plan_operation(
     provider_id: str,
     description: str,
     filenames: list[str],
+    on_usage=None,
 ) -> list[dict]:
     """AI 把用户描述拆解为有序 steps（底层 operation）。
 
@@ -68,6 +69,7 @@ async def plan_operation(
         provider_id: 平台内置模型 provider_id
         description: 用户任务描述
         filenames: 上传文件名称列表（按上传顺序）
+        on_usage: 可选 usage 回调，透传给 llm_service 供上层计费
 
     Returns:
         [{"operation": ..., "params": {...}}, ...]，顺序即执行顺序
@@ -80,7 +82,9 @@ async def plan_operation(
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": _build_user_message(description, filenames)},
     ]
-    result = await chat_completions(provider_id, messages, tools=TOOLS, tool_choice="auto")
+    result = await chat_completions(
+        provider_id, messages, tools=TOOLS, tool_choice="auto", on_usage=on_usage
+    )
 
     if not result.tool_calls:
         # 无 tool_call：AI 用 content 表达"暂不支持"或返回异常
@@ -102,6 +106,7 @@ async def replan_operation(
     failed_step_index: int,
     failed_operation: str,
     error: str,
+    on_usage=None,
 ) -> list[dict]:
     """纠错 replan：把失败信息回传 AI，重出从失败步起的剩余 steps。
 
@@ -113,6 +118,7 @@ async def replan_operation(
         failed_step_index: 失败步骤在 remaining 中的下标（0 起）
         failed_operation: 失败的操作名
         error: 失败原因
+        on_usage: 可选 usage 回调，透传给 llm_service 供上层计费
 
     Returns:
         新的剩余 steps（AI 重规划），由调用方从失败步重跑
@@ -132,7 +138,9 @@ async def replan_operation(
         {"role": "system", "content": SYSTEM_PROMPT},
         {"role": "user", "content": instruction},
     ]
-    result = await chat_completions(provider_id, messages, tools=TOOLS, tool_choice="auto")
+    result = await chat_completions(
+        provider_id, messages, tools=TOOLS, tool_choice="auto", on_usage=on_usage
+    )
 
     if not result.tool_calls:
         text = (result.message or "").strip()
@@ -225,6 +233,7 @@ async def preview_plan(
     provider_id: str,
     description: str,
     clarify_history: list[dict] | None = None,
+    on_usage=None,
 ) -> dict:
     """执行前预检：AI 判断需求是可规划(plan)还是需澄清(clarify)。
 
@@ -232,6 +241,7 @@ async def preview_plan(
         provider_id: 平台内置模型 provider_id
         description: 用户任务描述
         clarify_history: 前端追加的澄清回答上下文（列表，保留返回给用户）
+        on_usage: 可选 usage 回调，透传给 llm_service 供上层计费
 
     Returns:
         {"type": "plan", "steps": [{"operation", "params"}, ...]} 或
@@ -253,7 +263,8 @@ async def preview_plan(
         {"role": "user", "content": user_msg},
     ]
     result = await chat_completions(
-        provider_id, messages, tools=[PREVIEW_TOOL], tool_choice="auto"
+        provider_id, messages, tools=[PREVIEW_TOOL], tool_choice="auto",
+        on_usage=on_usage,
     )
 
     if not result.tool_calls:
