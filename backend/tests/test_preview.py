@@ -124,3 +124,40 @@ class TestPreviewProviderResolution:
     def test_unknown_falls_back_default(self):
         from app.routers.task import _resolve_preview_provider
         assert _resolve_preview_provider(self._user("bad_provider_zzz")) == "agnes"
+
+
+# ─── plan_operation 对"AI 偶发只回文字、无 tool_call"的纠正重试（方案①） ───
+
+
+@pytest.mark.asyncio
+async def test_plan_operation_corrective_retry_on_no_tool_call():
+    """首次 AI 只回文字（如'合并后倒放'的步骤描述），纠正后应强制 tool_choice=required
+    再调一次并成功解析 steps，避免直接判失败（原'重试后正常'的偶发）。"""
+    from app.services.planner import plan_operation
+    # 第 1 次：无 tool_call，content 是文字步骤（非"暂不支持"）
+    # 第 2 次：返回 merge_videos 的 tool_call
+    mock_cc = AsyncMock(side_effect=[
+        _mock_result(message="先合并视频，再倒放结果"),
+        _mock_result(_tool_call("combine", {
+            "action": "merge_videos",
+            "sources": [{"ref": "up0"}, {"ref": "up1"}],
+        })),
+    ])
+    with patch("app.services.planner.chat_completions", mock_cc) as mc:
+        steps = await plan_operation("agnes", "把两个视频拼起来", ["a.mp4", "b.mp4"])
+
+    assert mc.call_count == 2
+    # 第 2 次纠正调用必须用 tool_choice=required 强制走工具
+    assert mc.await_args.kwargs.get("tool_choice") == "required"
+    assert steps and steps[0]["operation"] == "merge_videos"
+
+
+@pytest.mark.asyncio
+async def test_plan_operation_no_correction_when_unsupported():
+    """AI 明确表示'暂不支持'时，不应浪费一次纠正调用，直接抛错。"""
+    from app.services.planner import plan_operation
+    mock_cc = AsyncMock(return_value=_mock_result(message="暂不支持此操作"))
+    with patch("app.services.planner.chat_completions", mock_cc) as mc:
+        with pytest.raises(ValueError):
+            await plan_operation("agnes", "把这些转成 gif", ["a.mp4"])
+    assert mc.call_count == 1

@@ -69,6 +69,23 @@ def _tool_calls_to_steps(tool_calls: list, filenames: list[str]) -> list[dict]:
     return steps
 
 
+# AI 偶发只回文字（无 tool_call）时，追加一条纠正提示强制其用工具表达步骤。
+# 借此避免"重试后正常"的偶发失败：多数模型会正确返回 tool_calls，偶尔仅回文字描述。
+_NO_TOOL_RETRY_HINT = (
+    "你上一次没有调用任何工具，而是用文字描述了步骤，这不符合要求。"
+    "本次你必须直接通过调用工具（function call / tool_calls）来表达每一个可执行步骤，"
+    "禁止用纯文字列出步骤。若确实无法用现有工具完成，再回复‘暂不支持此操作’。"
+)
+
+# 判定 AI 文本是否属于"明确表示无法完成"（此时不浪费一次纠正调用，直接失败给用户）
+_UNSUPPORTED_MARKERS = ("暂不支持", "无法完成", "不支持此操作", "无法用工具", "不能完成")
+
+
+def _looks_unsupported(text: str) -> bool:
+    t = text or ""
+    return any(m in t for m in _UNSUPPORTED_MARKERS)
+
+
 async def plan_operation(
     provider_id: str,
     description: str,
@@ -76,6 +93,10 @@ async def plan_operation(
     on_usage=None,
 ) -> list[dict]:
     """AI 把用户描述拆解为有序 steps（底层 operation）。
+
+    v1.3 方案①：AI 偶发只回文字、无 tool_call 时，追加一次带纠正提示的调用
+    （tool_choice=required 强制走工具），命中该偶发而非直接判失败；若明确表达
+    "暂不支持"则不纠正，直接失败。网络异常仍由调用方（process_task）重试。
 
     Args:
         provider_id: 平台内置模型 provider_id
@@ -87,7 +108,7 @@ async def plan_operation(
         [{"operation": ..., "params": {...}}, ...]，顺序即执行顺序
 
     Raises:
-        ValueError: AI 未返回有效 tool_call（暂不支持/异常）
+        ValueError: AI 明确暂不支持 / 纠正后仍无有效 tool_call
         httpx 相关异常: 由调用方重试
     """
     messages = [
@@ -99,9 +120,23 @@ async def plan_operation(
     )
 
     if not result.tool_calls:
-        # 无 tool_call：AI 用 content 表达"暂不支持"或返回异常
         text = (result.message or "").strip()
-        raise ValueError(text or UNSUPPORTED_MESSAGE)
+        # 明确表示无法完成 → 不纠正，直接失败
+        if not _looks_unsupported(text):
+            # 偶发回文字：把 AI 上次的文本作为 assistant 消息，追加纠正 user 提示，
+            # 并用 tool_choice=required 强制其走工具调用。
+            corrected_messages = list(messages) + [
+                {"role": "assistant", "content": text or ""},
+                {"role": "user", "content": _NO_TOOL_RETRY_HINT},
+            ]
+            result = await chat_completions(
+                provider_id, corrected_messages,
+                tools=TOOLS, tool_choice="required", on_usage=on_usage,
+            )
+
+    if not result.tool_calls:
+        text2 = (result.message or "").strip()
+        raise ValueError(text2 or UNSUPPORTED_MESSAGE)
 
     steps = _tool_calls_to_steps(result.tool_calls, filenames)
     if not steps:
