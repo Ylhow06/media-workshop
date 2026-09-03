@@ -9,9 +9,10 @@ v1.3（阶段5）：AI 可见 tool 从 23 个细粒度合并为 8 个通用 tool
 （阶段10删除前）仍 import 本文件的 parse_tool_call / TOOLS / SYSTEM_PROMPT，
 故保留这些导出以兼容。
 
-输入/输出索引约定（与执行层一致）：
-- 所有 file_indices / video_index / audio_index / image_index / subtitle_index
-  均基于上传文件顺序（0 起），与用户消息里"i: 文件名"的行号一致。
+输入/输出引用约定（v1.3 sources 重构，与执行层一致）：
+- 每个步骤可带可选 sources 有序数组，元素 {role, ref}，ref 顺序即传给 builder 的输入顺序。
+- ref：upN = 第 N 个上传文件（0 起，与用户消息"i: 文件名"行号一致）；stepK = 第 K 步输出。
+- 多输入操作（combine / overlay 多输入 / audio_track）必须用 sources 列出全部输入。
 """
 
 import json
@@ -34,6 +35,19 @@ TOOLS = [
                         "type": "string",
                         "enum": ["format", "compress", "extract_audio", "resolution"],
                         "description": "子操作",
+                    },
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string"},
+                                "ref": {"type": "string"},
+                            },
+                        },
+                        "description": "输入文件引用（可选）。单文件操作可省略（默认 up0）；"
+                                       "多步中作用于前序输出时给 ref=stepK。ref: upN=上传文件序号(0起)、"
+                                       "stepK=第 K 步输出。",
                     },
                     "output_format": {
                         "type": "string",
@@ -74,6 +88,19 @@ TOOLS = [
                         "enum": ["trim", "speed", "reverse"],
                         "description": "子操作",
                     },
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string"},
+                                "ref": {"type": "string"},
+                            },
+                        },
+                        "description": "输入文件引用（可选）。单文件操作可省略（默认 up0）；"
+                                       "多步中作用于前序输出时给 ref=stepK。ref: upN=上传文件序号(0起)、"
+                                       "stepK=第 K 步输出。",
+                    },
                     "start_time": {
                         "type": "string",
                         "description": "[trim] 开始时间，如 00:00:05 或 5s，跳过开头",
@@ -110,6 +137,19 @@ TOOLS = [
                         "enum": ["rotate", "flip", "crop"],
                         "description": "子操作",
                     },
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string"},
+                                "ref": {"type": "string"},
+                            },
+                        },
+                        "description": "输入文件引用（可选）。单文件操作可省略（默认 up0）；"
+                                       "多步中作用于前序输出时给 ref=stepK。ref: upN=上传文件序号(0起)、"
+                                       "stepK=第 K 步输出。",
+                    },
                     "direction": {
                         "type": "integer",
                         "enum": [90, 180, 270],
@@ -144,17 +184,19 @@ TOOLS = [
                         "enum": ["watermark", "image_watermark", "subtitle"],
                         "description": "子操作",
                     },
-                    "video_index": {
-                        "type": "integer",
-                        "description": "视频文件序号(0起)。image_watermark/subtitle 需要",
-                    },
-                    "image_index": {
-                        "type": "integer",
-                        "description": "[image_watermark] 图片文件序号(0起)",
-                    },
-                    "subtitle_index": {
-                        "type": "integer",
-                        "description": "[subtitle] 字幕文件序号(0起)",
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string"},
+                                "ref": {"type": "string"},
+                            },
+                        },
+                        "description": "输入文件引用。image_watermark/subtitle 需恰好 2 个："
+                                       "[{role:video,ref:upN},{role:image|subtitle,ref:...}]。"
+                                       "ref: upN=上传文件序号(0起)、stepK=第 K 步输出。"
+                                       "watermark 只作用于主视频，可省略(默认 up0)。",
                     },
                     "text": {
                         "type": "string",
@@ -193,6 +235,19 @@ TOOLS = [
                         "enum": ["volume", "pitch", "denoise"],
                         "description": "子操作",
                     },
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string"},
+                                "ref": {"type": "string"},
+                            },
+                        },
+                        "description": "输入文件引用（可选）。单文件操作可省略（默认 up0）；"
+                                       "多步中作用于前序输出时给 ref=stepK。ref: upN=上传文件序号(0起)、"
+                                       "stepK=第 K 步输出。",
+                    },
                     "volume": {
                         "type": "number",
                         "description": "[volume] 音量倍率，1.0 不变，<1 减小，>1 增大",
@@ -221,6 +276,19 @@ TOOLS = [
                         "enum": ["enhance", "denoise"],
                         "description": "子操作",
                     },
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string"},
+                                "ref": {"type": "string"},
+                            },
+                        },
+                        "description": "输入文件引用（可选）。单文件操作可省略（默认 up0）；"
+                                       "多步中作用于前序输出时给 ref=stepK。ref: upN=上传文件序号(0起)、"
+                                       "stepK=第 K 步输出。",
+                    },
                     "strength": {
                         "type": "number",
                         "description": "[enhance] 增强强度",
@@ -235,7 +303,7 @@ TOOLS = [
         "function": {
             "name": "combine",
             "description": (
-                "多文件合成：merge_videos 合并视频(顺序=file_indices)、"
+                "多文件合成：merge_videos 合并视频(顺序=sources)、"
                 "merge_audios 拼接纯音频、mix_audio 多轨混音(仅纯音频)。"
             ),
             "parameters": {
@@ -246,10 +314,18 @@ TOOLS = [
                         "enum": ["merge_videos", "merge_audios", "mix_audio"],
                         "description": "子操作",
                     },
-                    "file_indices": {
+                    "sources": {
                         "type": "array",
-                        "items": {"type": "integer"},
-                        "description": "参与合成文件序号(0起)，顺序即合成顺序",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string"},
+                                "ref": {"type": "string"},
+                            },
+                        },
+                        "description": "参与合成文件引用（必填，顺序即合成顺序，至少 2 个）。"
+                                       "ref: upN=上传文件序号(0起)、stepK=第 K 步输出。"
+                                       "role 可不填（由文件类型推断）。",
                     },
                     "output_format": {
                         "type": "string",
@@ -257,7 +333,7 @@ TOOLS = [
                         "description": "[merge_audios/mix_audio] 目标格式",
                     },
                 },
-                "required": ["action", "file_indices"],
+                "required": ["action", "sources"],
             },
         },
     },
@@ -277,13 +353,19 @@ TOOLS = [
                         "enum": ["replace", "add_track", "remove"],
                         "description": "子操作",
                     },
-                    "video_index": {
-                        "type": "integer",
-                        "description": "视频文件序号(0起)",
-                    },
-                    "audio_index": {
-                        "type": "integer",
-                        "description": "音频文件序号(0起)。replace/add_track 需要",
+                    "sources": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "role": {"type": "string"},
+                                "ref": {"type": "string"},
+                            },
+                        },
+                        "description": "输入文件引用。replace/add_track 需恰好 2 个："
+                                       "[{role:video,ref:upN},{role:audio,ref:...}]。"
+                                       "remove 仅作用于主视频，可省略(默认 up0)。"
+                                       "ref: upN=上传文件序号(0起)、stepK=第 K 步输出。",
                     },
                 },
                 "required": ["action"],
@@ -297,26 +379,30 @@ TOOLS = [
 SYSTEM_PROMPT = (
     "你是一个多媒体处理规划助手。输入是上传文件列表与用户的一段自然语言要求。"
     "你需要把要求拆解为一个或多个可执行的步骤，按顺序返回。"
-    "每个步骤通过调用一个工具表示；一次可返回多个 tool_call，顺序即执行顺序"
-    "（后一步的输入是前一步的输出文件）。"
+    "每个步骤通过调用一个工具表示；一次可返回多个 tool_call，顺序即执行顺序。"
     "单步即可完成的要求只调用一次工具。"
     "工具是通用的：请用每个工具的 action 参数指明子操作。"
     "如果要求无法用任何工具/子操作完成，不要强行调用，直接回复'暂不支持此操作'。"
-    "\n\n索引约定：所有 file_indices / video_index / audio_index / image_index / "
-    "subtitle_index 都基于上传文件顺序（0 起），与文件列表的行号一致。"
+    "\n\n引用约定：每个步骤可用可选的 sources 参数显式声明它要处理的输入。"
+    "sources 是有序数组，元素为 {ref} 或 {role, ref}，其顺序即处理输入顺序。"
+    "ref 取值为 upN（第 N 个上传文件，0 起，与文件列表行号一致）或 stepK（第 K 步的输出，"
+    "只能引用本步之前的已执行步骤）。"
+    "单文件步骤可不填 sources（默认处理主上传文件 up0）；若该步要处理前序某步的输出，"
+    "必须填 sources 引用对应的 stepK。多输入步骤（combine / overlay 多输入 / audio_track）"
+    "必须用 sources 列出全部输入并保证顺序。"
     "\n\n文件列表格式（用户消息）为每行 'i: 文件名'。"
     "\n\n工具选择要点：\n"
     "- codec.resolution 只改分辨率不关心体积；减小体积用 codec.compress\n"
     "- codec.extract_audio 从视频提取音频；纯音频转格式/压缩用 codec.format/compress\n"
     "- timeline.reverse 会倒放画面与声音（音频文件只倒声音），长视频自动分段\n"
-    "- combine.merge_videos 需多个视频，顺序=file_indices 顺序；combine.merge_audios/"
+    "- combine.merge_videos 需多个视频，顺序=sources 顺序；combine.merge_audios/"
     "mix_audio 仅接受纯音频文件\n"
     "- audio_track.replace 覆盖原音轨；add_track 保留原声加配音；remove 去音轨\n"
     "- audio_effect.pitch 是变调不变速（音高，非音色）\n"
-    "- overlay.subtitle 需 1 视频 + 1 字幕文件；image_watermark 需视频+图片\n"
+    "- overlay.subtitle 需 1 视频 + 1 字幕文件；image_watermark 需视频+图片（在 sources 中列出）\n"
     "- overlay.watermark 是叠加文字，不是贴图\n"
-    "- 多步任务（如先变速再加字幕）请按顺序返回多个 tool_call；"
-    "多文件操作（combine / overlay 多输入 / audio_track）建议作为单步，不与其它步骤复合"
+    "- 多步任务（如先合并再压缩、先变速再加字幕）请按顺序返回多个 tool_call；"
+    "后一步若要处理前一步结果，用 sources 引用对应 stepK，前一步结果会自动作为后续可引用产物"
 )
 
 

@@ -19,6 +19,7 @@ from unittest.mock import patch, AsyncMock
 
 import app.tasks.process_task as pt
 from tests.conftest import TestSessionLocal
+from app.config import settings
 from app.models.user import User
 from app.models.task import Task
 
@@ -40,19 +41,20 @@ def task_ctx():
     return {"redis": redis}
 
 
-def _create_task(db, provider_id="agnes"):
+def _create_task(db, provider_id="agnes", upload_dir="/fake/upload", filename="input.mp4"):
     """在测试库插入一个带 user 的任务，返回 task.task_id"""
     user = User(openid=f"exec_openid_{uuid.uuid4().hex}", nickname="executor",
                 provider_id=provider_id)
     db.add(user)
     db.commit()
     db.refresh(user)
+    upload_path = os.path.join(upload_dir, filename)
     task = Task(
         user_id=user.id,
         task_id=uuid.uuid4().hex,
-        original_filename="input.mp4",
+        original_filename=filename,
         file_size=100,
-        input_path="/fake/upload/input.mp4",
+        input_path=upload_path,
         task_description="测试任务",
         status="pending",
     )
@@ -73,7 +75,8 @@ class TestExecutorLoop:
     async def test_single_step_degradation(self, db_session):
         """单步 plan：等价现有流程，success + result_path + current_step=1"""
         task_id, _ = _create_task(db_session)
-        steps = [{"operation": "trim", "params": {"duration": "5s"}}]
+        steps = [{"operation": "trim", "params": {"duration": "5s"},
+                  "sources": [{"role": "main", "ref": "up0"}]}]
 
         with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
@@ -95,8 +98,10 @@ class TestExecutorLoop:
         """多步链式：第 2 步 build 的 input_paths = 第 1 步输出；中间文件命名"""
         task_id, _ = _create_task(db_session)
         steps = [
-            {"operation": "trim", "params": {"duration": "5s"}},
-            {"operation": "compress", "params": {"quality": "high"}},
+            {"operation": "trim", "params": {"duration": "5s"},
+             "sources": [{"role": "main", "ref": "up0"}]},
+            {"operation": "compress", "params": {"quality": "high"},
+             "sources": [{"role": "main", "ref": "step0"}]},
         ]
         captured = []  # (input_paths, prefix, operation, out)
 
@@ -115,11 +120,13 @@ class TestExecutorLoop:
         assert len(captured) == 2
         # 第 1 步：输入为主上传文件 input.mp4
         assert captured[0][0][0].endswith("input.mp4")
-        # 第 2 步：输入 = 第 1 步输出路径
+        # 第 2 步：输入 = 第 1 步输出路径（sources 引用 step0 被解析）
         assert captured[1][0][0] == captured[0][3]
-        # 中间步骤输出命名 {task_id}_step1，最终输出 {task_id}
-        assert captured[0][1].endswith("_step1")
+        # v1.3 sources：中间步输出到 RESULT_DIR/{task_id}/step1，末步输出 {task_id}
+        assert captured[0][1] == "step1"
+        assert captured[0][3].endswith(f"{task_id}/step1.mp4")
         assert captured[1][1] == task_id
+        assert captured[1][3].endswith(f"{task_id}.mp4")
 
         task = db_session.query(Task).filter_by(task_id=task_id).first()
         assert task.status == "success"
@@ -127,11 +134,106 @@ class TestExecutorLoop:
         assert task.result_path == captured[1][3]
 
     @pytest.mark.asyncio
+    async def test_multi_file_step_then_chain(self, db_session):
+        """【B2 回归】先多文件合并（sources 引用 up0+up1）、再压缩前序输出（step0）：
+        中间步骤能吃到多个上传文件，且后续步骤可引用其输出。
+        """
+        from app.models.task_file import TaskFile
+        task_id, _ = _create_task(db_session)
+        # 为该任务补两条 task_files（多文件输入），_get_task_inputs 会读它
+        for seq, (fid, ext) in enumerate([("a1", ".mp4"), ("a2", ".mp4")]):
+            db_session.add(TaskFile(
+                task_id=task_id, file_id=fid, input_path=f"/fake/upload/{fid}{ext}",
+                original_filename=f"{fid}{ext}", file_size=10, seq=seq, kind="video",
+            ))
+        db_session.commit()
+
+        steps = [
+            {"operation": "merge_videos", "params": {},
+             "sources": [{"role": "video", "ref": "up0"}, {"role": "video", "ref": "up1"}]},
+            {"operation": "compress", "params": {"quality": "high"},
+             "sources": [{"role": "main", "ref": "step0"}]},
+        ]
+        captured = []  # (input_paths, prefix, operation)
+
+        async def build_track(input_paths, output_dir, prefix, operation, params):
+            out = f"{output_dir}/{prefix}.mp4"
+            _touch(out)
+            captured.append((list(input_paths), prefix, operation, out))
+            return [["ffmpeg", "-y"] + [x for _i, p in enumerate(input_paths) for x in ("-i", p)] + [out]], out, []
+
+        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+            with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
+                with patch.object(pt, "build_ffmpeg_command", new=AsyncMock(side_effect=build_track)):
+                    with patch.object(pt, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
+                        await pt.process_media_task({"redis": AsyncMock()}, task_id)
+
+        assert len(captured) == 2
+        # 第 1 步 merge：输入 = up0 + up1 两个上传文件
+        assert len(captured[0][0]) == 2
+        assert all(p.endswith(".mp4") for p in captured[0][0])
+        assert captured[0][0][0].endswith("a1.mp4") and captured[0][0][1].endswith("a2.mp4")
+        # 第 2 步 compress：输入 = 第 1 步输出（step0 引用被解析）
+        assert captured[1][0][0] == captured[0][3]
+        assert captured[0][1] == "step1"          # 中间输出在 RESULT_DIR/{task_id}/step1
+
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        assert task.status == "success"
+        assert task.current_step == 2
+        assert task.result_path == captured[1][3]
+
+    @pytest.mark.asyncio
+    async def test_linear_chain_off_by_one_forward_ref_fallback(self, db_session):
+        """修复真实故障：'合并两视频后2倍速'。
+        AI 对紧邻上一步常写成 step1（1 起），但 executor 是 0 起，导致前向引用被误判。
+        单输入步骤遇到前向引用应回退到链式默认（上一步输出），而不是让任务失败。
+        """
+        from app.models.task_file import TaskFile
+        task_id, _ = _create_task(db_session)
+        for seq, (fid, ext) in enumerate([("a1", ".mp4"), ("a2", ".mp4")]):
+            db_session.add(TaskFile(
+                task_id=task_id, file_id=fid, input_path=f"/fake/upload/{fid}{ext}",
+                original_filename=f"{fid}{ext}", file_size=10, seq=seq, kind="video",
+            ))
+        db_session.commit()
+
+        steps = [
+            # 第 1 步 merge：AI 正确给 sources 引用 up0+up1
+            {"operation": "merge_videos", "params": {},
+             "sources": [{"role": "video", "ref": "up0"}, {"role": "video", "ref": "up1"}]},
+            # 第 2 步 speed：AI 把上一步输出误写成 step1（应为 step0）→ 触发前向引用回退
+            {"operation": "change_speed", "params": {"speed": 2.0},
+             "sources": [{"role": "main", "ref": "step1"}]},
+        ]
+        captured = []  # (input_paths, prefix, operation)
+
+        async def build_track(input_paths, output_dir, prefix, operation, params):
+            out = f"{output_dir}/{prefix}.mp4"
+            _touch(out)
+            captured.append((list(input_paths), prefix, operation, out))
+            return [["ffmpeg", "-y"] + [x for _i, p in enumerate(input_paths) for x in ("-i", p)] + [out]], out, []
+
+        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+            with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
+                with patch.object(pt, "build_ffmpeg_command", new=AsyncMock(side_effect=build_track)):
+                    with patch.object(pt, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
+                        await pt.process_media_task({"redis": AsyncMock()}, task_id)
+
+        assert len(captured) == 2
+        # speed 步回退到上一步输出（merge 产物），不再因 step1 前向引用而失败
+        assert captured[1][0][0] == captured[0][3]
+
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        assert task.status == "success"
+        assert task.result_path == captured[1][3]
+
+    @pytest.mark.asyncio
     async def test_replan_on_build_error(self, db_session):
         """build 抛 ValueError（规划类）→ replan 一次后成功"""
         task_id, _ = _create_task(db_session)
-        steps = [{"operation": "bad_op", "params": {}}]
-        replan_steps = [{"operation": "trim", "params": {"duration": "5s"}}]
+        steps = [{"operation": "bad_op", "params": {}, "sources": []}]
+        replan_steps = [{"operation": "trim", "params": {"duration": "5s"},
+                         "sources": [{"role": "main", "ref": "up0"}]}]
         build_call = {"n": 0}
 
         async def build_flaky(input_paths, output_dir, prefix, operation, params):
@@ -168,6 +270,50 @@ class TestExecutorLoop:
 
         task = db_session.query(Task).filter_by(task_id=task_id).first()
         assert task.status == "failed"
+
+    @pytest.mark.asyncio
+    async def test_multi_step_real_build_whitelist(self, db_session, monkeypatch, tmp_path):
+        """【B1 回归】真走 build_ffmpeg_command（不 mock），验证第 2 步输入
+        RESULT_DIR/{task_id}/ 的中间产物不被白名单拒绝。
+
+        这是原 B1 bug 的针对性用例：旧白名单只放行 UPLOAD_DIR，第 2 步输入为
+        上一步写到 RESULT_DIR 的中间文件 → 被 ValueError("非法输入路径") 拒绝。
+        此处用真实 build（仅 mock run_ffmpeg），覆盖真实白名单路径判断。
+        """
+        upload_dir = str(tmp_path / "uploads")
+        result_dir = str(tmp_path / "results")
+        os.makedirs(upload_dir, exist_ok=True)
+        os.makedirs(result_dir, exist_ok=True)
+        upload_file = os.path.join(upload_dir, "input.mp4")
+        with open(upload_file, "wb") as f:
+            f.write(b"\x00" * 64)
+        monkeypatch.setattr(settings, "UPLOAD_DIR", upload_dir)
+        monkeypatch.setattr(settings, "RESULT_DIR", result_dir)
+
+        task_id, _ = _create_task(db_session, upload_dir=upload_dir, filename="input.mp4")
+        steps = [
+            {"operation": "trim", "params": {"duration": "5s"},
+             "sources": [{"role": "main", "ref": "up0"}]},
+            {"operation": "compress", "params": {"quality": "high"},
+             "sources": [{"role": "main", "ref": "step0"}]},
+        ]
+
+        async def fake_run(cmd):
+            # 真实 build 只生成命令不落盘；mock run 时 touch 输出文件（cmd 末参即输出）
+            _touch(cmd[-1])
+            return True, ""
+
+        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+            with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
+                with patch.object(pt, "run_ffmpeg", side_effect=fake_run):
+                    # 不 patch build_ffmpeg_command → 走真实白名单
+                    await pt.process_media_task({"redis": AsyncMock()}, task_id)
+
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        assert task.status == "success", f"任务应成功（B1 白名单已放行 RESULT_DIR），error={task.error_message}"
+        assert task.current_step == 2
+        # 中间产物目录应在任务结束后被清理
+        assert not os.path.isdir(os.path.join(result_dir, task_id))
 
     async def _mock_build(self, input_paths, output_dir, prefix, operation, params):
         """默认 build mock：touch 输出文件，返回单命令序列（commands 嵌套一层）"""

@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 from datetime import datetime, UTC, timedelta
 from urllib.parse import urlparse
 
@@ -92,6 +93,84 @@ def _cleanup_inputs(input_paths: list[str], temp_files: list[str]):
         _safe_remove(tf)
 
 
+def _cleanup_workdir(workdir: str | None):
+    """删除任务中间产物目录 RESULT_DIR/{task_id}/（含子目录递归）。"""
+    if not workdir:
+        return
+    try:
+        if os.path.isdir(workdir):
+            shutil.rmtree(workdir, ignore_errors=True)
+            logger.info(f"已删除中间产物目录: {workdir}")
+    except Exception as e:
+        logger.warning(f"删除中间产物目录失败 {workdir}: {e}")
+
+
+def _step_workdir(task_id: str) -> str:
+    """任务中间产物目录（RESULT_DIR/{task_id}），供中间步骤输出存放。"""
+    return os.path.join(settings.RESULT_DIR, task_id)
+
+
+def _resolve_step_inputs(
+    sources: list[dict],
+    upload_paths: list[str],
+    upload_kinds: list[str],
+    step_outputs: dict[int, str],
+    step_idx: int,
+) -> list[str]:
+    """把 step.sources 解析为该步实际 input_paths（有序），并做 role 类型强校验。
+
+    Args:
+        sources: 规范化的 [{role, ref}]（ref 顺序即 input_paths 顺序）
+        upload_paths: 上传文件全量路径（upN → 第 N 个）
+        upload_kinds: 与 upload_paths 一一对应的 kind（detect_kind）
+        step_outputs: {产出序号: 前序步骤输出路径}（已成功产出）
+        step_idx: 本步在 plan 中的序号（校验 stepK 只能引用已产出的前序步）
+
+    Returns:
+        有序的 input_paths（供 build_ffmpeg_command）
+
+    Raises:
+        ValueError: source 引用越界 / 类型（role）不符
+    """
+    # sources 为空（单文件操作，AI 省略了 sources）：按线性链补默认输入
+    #   第 1 步 → 主上传文件 up0；第 N>1 步 → 上一步输出（stepN-1）
+    if not sources:
+        if step_idx == 0:
+            if not upload_paths:
+                raise ValueError("没有可用输入文件")
+            return [upload_paths[0]]
+        prev = step_outputs.get(step_idx - 1)
+        if prev is None:
+            raise ValueError(f"缺少前序输出，无法作为第 {step_idx} 步输入")
+        return [prev]
+
+    resolved: list[str] = []
+    for src in sources:
+        ref = src.get("ref")
+        role = src.get("role", "main")
+        if isinstance(ref, str) and ref.startswith("up"):
+            n = int(ref[2:])
+            if n < 0 or n >= len(upload_paths):
+                raise ValueError(f"source 引用越界: {ref}（共 {len(upload_paths)} 个上传）")
+            path = upload_paths[n]
+            actual_kind = upload_kinds[n] if n < len(upload_kinds) else detect_kind(path)
+        elif isinstance(ref, str) and ref.startswith("step"):
+            k = int(ref[4:])
+            if k >= step_idx or k not in step_outputs:
+                raise ValueError(f"source 前向/越界引用前序输出: {ref}（当前第 {step_idx} 步）")
+            path = step_outputs[k]
+            actual_kind = detect_kind(path)
+        else:
+            raise ValueError(f"source 引用非法: {ref!r}")
+        # role 类型强校验（role=main 交给 _validate_inputs 的 kinds 集合校验，此处不苛求）
+        if role != "main" and actual_kind != role:
+            raise ValueError(
+                f"source 类型不符：期望 {role}，实际 {actual_kind}: {path}"
+            )
+        resolved.append(path)
+    return resolved
+
+
 def _resolve_effective_provider_id(db, task: Task) -> str | None:
     """按 task.user.provider_id 解析生效的 provider_id（去 APIKey，v1.3）。
 
@@ -138,7 +217,7 @@ async def process_media_task(ctx, task_id: str):
     """arq 异步任务：AI 拆 plan → 执行器循环 → 更新任务状态"""
     db = SessionLocal()
     temp_files: list[str] = []       # 临时文件（concat 列表、水印 PNG 等）
-    intermediate: list[str] = []     # 中间步骤输出文件（成功后需清理）
+    workdir: str | None = None       # 中间产物目录 RESULT_DIR/{task_id}（进入执行器前为 None）
     deadline = datetime.now(UTC) + timedelta(seconds=settings.TASK_TOTAL_TIMEOUT_SECONDS)
     try:
         # 1. 查询任务
@@ -203,11 +282,15 @@ async def process_media_task(ctx, task_id: str):
             task.ai_params = json.dumps(steps[0].get("params", {}), ensure_ascii=False)
         db.commit()
 
-        # 7. 执行器循环：pending 队列链式执行；失败分类纠错（replan）
+        # 6b. 上传文件 kind 列表（供 sources role 强校验）
+        upload_kinds = [i.get("kind") or detect_kind(i["input_path"]) for i in inputs]
+
+        # 7. 执行器循环：pending 队列执行；每步按 sources 解析输入；失败分类纠错（replan）
         pending = list(steps)
         total_steps = len(steps)
-        done = 0                       # 已成功完成的步数（用于 current_step 展示）
-        chain_inputs = input_paths     # 第 1 步输入 = 用户上传文件
+        done = 0                       # 已成功完成的步数（= 已产出的 step 序号）
+        step_outputs: dict[int, str] = {}   # 产出序号 → 输出文件路径（供 stepK 引用）
+        workdir = _step_workdir(task.task_id)  # 中间产物目录 RESULT_DIR/{task_id}
         result_path: str | None = None
         replan_count = 0
 
@@ -215,24 +298,70 @@ async def process_media_task(ctx, task_id: str):
             # 全局超时预算检查
             if datetime.now(UTC) > deadline:
                 _fail_task(db, task, "任务处理超时，请拆分后重试")
-                _cleanup_inputs(input_paths, temp_files + intermediate)
+                _cleanup_inputs(input_paths, temp_files)
+                _cleanup_workdir(workdir)
                 return
 
             step = pending[0]
             operation = step.get("operation")
             params = step.get("params", {})
+            step_idx = done               # 本步在已产出序列中的序号（引用前序需 < step_idx）
 
             # 当前正在执行第 (done+1) 步
             task.current_step = done + 1
             db.commit()
 
-            # 6a. build 命令序列（单个操作可展开为多条命令，如分段倒放）
+            # 6a. 解析本步 sources → 实际输入路径（role 强校验在 _resolve_step_inputs）
+            step_sources = step.get("sources") or []
             try:
-                # 中间步输出命名 {task_id}_step{N}；最后一步用 task_id（=最终结果）
+                step_inputs = _resolve_step_inputs(
+                    step_sources, input_paths, upload_kinds,
+                    step_outputs, step_idx,
+                )
+            except ValueError as e:
+                # 模型对线性链前序输出编号常有 0/1 偏移（把紧邻上一步写成 step1 而非 step0）。
+                # 单输入步骤出现"前向/越界引用未产出步骤"时，回退到链式默认（上一步输出），
+                # 使"先 X 再 Y"这类线性多步不被误判失败。
+                if "前向" in str(e) and len(step_sources) <= 1:
+                    logger.warning(
+                        f"task {task.task_id} 第 {done + 1} 步 sources 前向引用，回退链式默认: {e}"
+                    )
+                    step_sources = []
+                    step_inputs = _resolve_step_inputs(
+                        [], input_paths, upload_kinds, step_outputs, step_idx,
+                    )
+                else:
+                    # 结构性/类型错（不该出现，planner 已校验；兜底 replan）
+                    if replan_count >= MAX_REPLAN_COUNT:
+                        _fail_task(db, task, f"任务规划无法继续: {e}")
+                        _cleanup_inputs(input_paths, temp_files)
+                        _cleanup_workdir(workdir)
+                        return
+                    replan_count += 1
+                    new_pending = await _try_replan(
+                        db, task, provider_id, pending, 0, operation, str(e),
+                        input_paths, temp_files, workdir,
+                        on_usage=_on_usage,
+                    )
+                    if new_pending is None:
+                        return
+                    pending = new_pending
+                    continue
+
+            # 6b. build 命令序列（单个操作可展开为多条命令，如分段倒放）
+            try:
                 is_last = len(pending) == 1
-                step_prefix = task.task_id if is_last else f"{task.task_id}_step{done + 1}"
+                if is_last:
+                    # 末步输出到 RESULT_DIR/{task_id}.{ext}（= 最终结果，30 分钟后删）
+                    out_dir = settings.RESULT_DIR
+                    out_name = task.task_id
+                else:
+                    # 中间步输出到 RESULT_DIR/{task_id}/step{N}.{ext}（任务结束统一清）
+                    os.makedirs(workdir, exist_ok=True)
+                    out_dir = workdir
+                    out_name = f"step{step_idx + 1}"
                 commands, output_path, step_temp = await build_ffmpeg_command(
-                    chain_inputs, settings.RESULT_DIR, step_prefix,
+                    step_inputs, out_dir, out_name,
                     operation, params,
                 )
                 temp_files.extend(step_temp)
@@ -240,12 +369,13 @@ async def process_media_task(ctx, task_id: str):
                 # 规划类错误（参数非法/操作不适用/输入校验失败）→ replan
                 if replan_count >= MAX_REPLAN_COUNT:
                     _fail_task(db, task, f"任务规划无法继续: {e}")
-                    _cleanup_inputs(input_paths, temp_files + intermediate)
+                    _cleanup_inputs(input_paths, temp_files)
+                    _cleanup_workdir(workdir)
                     return
                 replan_count += 1
                 new_pending = await _try_replan(
                     db, task, provider_id, pending, 0, operation, str(e),
-                    input_paths, temp_files, intermediate,
+                    input_paths, temp_files, workdir,
                     on_usage=_on_usage,
                 )
                 if new_pending is None:
@@ -257,7 +387,7 @@ async def process_media_task(ctx, task_id: str):
             task.ffmpeg_command = " && ".join(" ".join(c) for c in commands)
             db.commit()
 
-            # 6b. 逐条执行命令（瞬时失败确定性重试 1 次；任一条失败则该步失败→replan）
+            # 6c. 逐条执行命令（瞬时失败确定性重试 1 次；任一条失败则该步失败→replan）
             step_err: str | None = None
             for c in commands:
                 ok, err = await run_ffmpeg(c)
@@ -267,15 +397,17 @@ async def process_media_task(ctx, task_id: str):
                     step_err = err or "文件处理失败"
                     break
             if step_err is not None:
-                # 该步失败 → replan
+                # 该步失败 → replan。中间产物（含此前已成功步骤输出）暂不清理，
+                # 避免 AI 重出的步骤若要引用它们时找不到；任务最终终结才统一清。
                 if replan_count >= MAX_REPLAN_COUNT:
                     _fail_task(db, task, step_err)
-                    _cleanup_inputs(input_paths, temp_files + intermediate)
+                    _cleanup_inputs(input_paths, temp_files)
+                    _cleanup_workdir(workdir)
                     return
                 replan_count += 1
                 new_pending = await _try_replan(
                     db, task, provider_id, pending, 0, operation, step_err,
-                    input_paths, temp_files, intermediate,
+                    input_paths, temp_files, workdir,
                     on_usage=_on_usage,
                 )
                 if new_pending is None:
@@ -283,14 +415,11 @@ async def process_media_task(ctx, task_id: str):
                 pending = new_pending
                 continue
 
-            # 6c. 本步成功
+            # 6d. 本步成功：记录输出，供后续 stepK 引用
             pending.pop(0)
+            step_outputs[step_idx] = output_path
             done += 1
-            if pending:
-                # 中间输出保留供下步输入，最后统一清理
-                intermediate.append(output_path)
-                chain_inputs = [output_path]
-            else:
+            if not pending:
                 result_path = output_path
 
         # 8. 最终结果
@@ -302,8 +431,9 @@ async def process_media_task(ctx, task_id: str):
         task.completed_at = datetime.now(UTC)
         db.commit()
 
-        # 9. 清理：全部输入 + 临时文件 + 中间步骤输出（统一通道）
-        _cleanup_inputs(input_paths, temp_files + intermediate)
+        # 9. 清理：全部上传输入 + 临时文件 + 中间产物目录（仅保留最终结果）
+        _cleanup_inputs(input_paths, temp_files)
+        _cleanup_workdir(workdir)
 
         # 10. 成功后安排结果文件 30 分钟后自动删除
         if result_path:
@@ -319,7 +449,8 @@ async def process_media_task(ctx, task_id: str):
                 task.completed_at = datetime.now(UTC)
                 db.commit()
                 inputs = _get_task_inputs(db, task)
-                _cleanup_inputs([i["input_path"] for i in inputs], temp_files + intermediate)
+                _cleanup_inputs([i["input_path"] for i in inputs], temp_files)
+                _cleanup_workdir(workdir)
         except Exception:
             pass
     finally:
@@ -329,12 +460,13 @@ async def process_media_task(ctx, task_id: str):
 async def _try_replan(
     db, task, provider_id: str, pending: list, failed_idx: int,
     failed_operation: str, error: str,
-    input_paths, temp_files, intermediate,
+    input_paths, temp_files, workdir,
     on_usage=None,
 ) -> list | None:
     """调用 AI 重规划剩余 steps。失败返回 None（已标记任务失败 + 清理）。
 
     Args:
+        workdir: 任务中间产物目录（失败清理一并删除）
         on_usage: 可选 usage 回调（计费），透传给 replan_operation
 
     Returns:
@@ -348,11 +480,13 @@ async def _try_replan(
         )
     except Exception as rerr:
         _fail_task(db, task, f"任务重规划失败: {rerr}")
-        _cleanup_inputs(input_paths, temp_files + intermediate)
+        _cleanup_inputs(input_paths, temp_files)
+        _cleanup_workdir(workdir)
         return None
     if not new_pending:
         _fail_task(db, task, "AI 重规划未能给出有效步骤")
-        _cleanup_inputs(input_paths, temp_files + intermediate)
+        _cleanup_inputs(input_paths, temp_files)
+        _cleanup_workdir(workdir)
         return None
     return new_pending
 

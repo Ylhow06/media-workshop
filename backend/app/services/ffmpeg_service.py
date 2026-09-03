@@ -43,6 +43,15 @@ def _get_extension(filepath: str) -> str:
     return ext.lstrip(".").lower() if ext else "mp4"
 
 
+def _inside_dir(path: str, base_dir: str) -> bool:
+    """判断 path 是否位于 base_dir 目录内（含 == 本身）。路径均须为 realpath 归一化。
+
+    兼容 base_dir 以分隔符结尾的情形：先 strip 尾部分隔符再拼接 os.sep。
+    """
+    base = base_dir.rstrip(os.sep)
+    return path == base or path.startswith(base + os.sep)
+
+
 def detect_kind(filepath: str) -> str:
     """按扩展名判定文件类型。"""
     ext = _get_extension(filepath)
@@ -139,21 +148,6 @@ def _validate_inputs(input_paths: list[str], operation: str) -> None:
             raise ValueError(
                 f"{operation} 不支持该输入类型（期望 {spec.inputs.kinds}）: {os.path.basename(p)}"
             )
-
-
-def _resolve_file_indices(file_indices, total: int) -> list[int]:
-    """校验并规范化 file_indices（去重保持顺序），越界报错。"""
-    if not file_indices or not isinstance(file_indices, (list, tuple)):
-        raise ValueError("file_indices 必须是非空数组")
-    seen: list[int] = []
-    for i in file_indices:
-        if not isinstance(i, int) or not (0 <= i < total):
-            raise ValueError(f"非法文件索引: {i}（共 {total} 个文件）")
-        if i not in seen:
-            seen.append(i)
-    if len(seen) < 2:
-        raise ValueError("file_indices 至少需要引用 2 个不同文件")
-    return seen
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -533,9 +527,9 @@ async def _build_merge_videos(input_paths: list[str], output_path: str, params: 
 
     所有输入统一缩放到第一个文件的分辨率（letterbox 不变形），
     帧率统一为第一个文件的帧率，音频统一 48000Hz。
+    v1.3 sources 重构：input_paths 已由执行器按 sources 有序选好（顺序即合并顺序）。
     """
-    indices = _resolve_file_indices(params["file_indices"], len(input_paths))
-    chosen = [input_paths[i] for i in indices]
+    chosen = list(input_paths)
     n = len(chosen)
 
     ref = await ffprobe(chosen[0])
@@ -571,9 +565,9 @@ async def _build_merge_audios(
 
     Returns:
         (cmd, temp_files) —— temp_files 含 concat 列表文件（demuxer 模式时需要清理）
+    v1.3 sources 重构：input_paths 已由执行器按 sources 有序选好（顺序即拼接顺序）。
     """
-    indices = _resolve_file_indices(params["file_indices"], len(input_paths))
-    chosen = [input_paths[i] for i in indices]
+    chosen = list(input_paths)
     out_fmt = params.get("output_format", "mp3")
     n = len(chosen)
 
@@ -615,14 +609,14 @@ async def _build_replace_audio(
 ) -> list[str]:
     """替换音轨：apad 静音补齐 + -t 截断，双保险对齐视频时长。
 
-    AI 通过 video_index / audio_index 指定具体文件，builder 内强校验类型。
+    v1.3 sources 重构：input_paths[0]=视频、input_paths[1]=音频（执行器按 sources 已排好）。
     """
-    video_path = input_paths[params["video_index"]]
-    audio_path = input_paths[params["audio_index"]]
+    video_path = input_paths[0]
+    audio_path = input_paths[1]
     if detect_kind(video_path) != "video":
-        raise ValueError(f"replace_audio video_index 指向非视频文件: {video_path}")
+        raise ValueError(f"replace_audio 主输入非视频文件: {video_path}")
     if detect_kind(audio_path) != "audio":
-        raise ValueError(f"replace_audio audio_index 指向非音频文件: {audio_path}")
+        raise ValueError(f"replace_audio 第二输入非音频文件: {audio_path}")
 
     info = await ffprobe(video_path)
     vid_dur = info.get("duration", 0)
@@ -643,13 +637,16 @@ async def _build_replace_audio(
 async def _build_add_image_watermark(
     input_paths: list[str], output_path: str, params: dict,
 ) -> list[str]:
-    """图片水印：按视频宽度比例缩放图片，overlay 叠加。"""
-    video_path = input_paths[params["video_index"]]
-    image_path = input_paths[params["image_index"]]
+    """图片水印：按视频宽度比例缩放图片，overlay 叠加。
+
+    v1.3 sources 重构：input_paths[0]=视频、input_paths[1]=图片（执行器按 sources 已排好）。
+    """
+    video_path = input_paths[0]
+    image_path = input_paths[1]
     if detect_kind(video_path) != "video":
-        raise ValueError(f"add_image_watermark video_index 指向非视频文件: {video_path}")
+        raise ValueError(f"add_image_watermark 主输入非视频文件: {video_path}")
     if detect_kind(image_path) != "image":
-        raise ValueError(f"add_image_watermark image_index 指向非图片文件: {image_path}")
+        raise ValueError(f"add_image_watermark 第二输入非图片文件: {image_path}")
 
     position = params.get("position", "bottom_right")
     scale = float(params.get("scale", ops_config.globals.image_watermark.default_scale))
@@ -678,9 +675,11 @@ async def _build_add_image_watermark(
 
 
 async def _build_mix_audio(input_paths: list[str], output_path: str, params: dict) -> list[str]:
-    """混音：amix normalize=1 自动均衡各轨音量。"""
-    indices = _resolve_file_indices(params["file_indices"], len(input_paths))
-    chosen = [input_paths[i] for i in indices]
+    """混音：amix normalize=1 自动均衡各轨音量。
+
+    v1.3 sources 重构：input_paths 已由执行器按 sources 有序选好（顺序即混音轨道顺序）。
+    """
+    chosen = list(input_paths)
     n = len(chosen)
     out_fmt = params.get("output_format", "mp3")
 
@@ -705,15 +704,15 @@ async def _build_add_audio_track(
 ) -> list[str]:
     """添加音轨（配音）：视频有原音轨时与原声混音（保留原声），无音轨时直接添加。
 
-    AI 通过 video_index / audio_index 指定具体文件，builder 内强校验类型。
+    v1.3 sources 重构：input_paths[0]=视频、input_paths[1]=音频（执行器按 sources 已排好）。
     对齐策略与 replace_audio 一致：apad 静音补齐 + -t 截断，双保险对齐视频时长。
     """
-    video_path = input_paths[params["video_index"]]
-    audio_path = input_paths[params["audio_index"]]
+    video_path = input_paths[0]
+    audio_path = input_paths[1]
     if detect_kind(video_path) != "video":
-        raise ValueError(f"add_audio_track video_index 指向非视频文件: {video_path}")
+        raise ValueError(f"add_audio_track 主输入非视频文件: {video_path}")
     if detect_kind(audio_path) != "audio":
-        raise ValueError(f"add_audio_track audio_index 指向非音频文件: {audio_path}")
+        raise ValueError(f"add_audio_track 第二输入非音频文件: {audio_path}")
 
     info = await ffprobe(video_path)
     vid_dur = info.get("duration", 0)
@@ -836,14 +835,14 @@ async def _build_burn_subtitle(
 ) -> list[str]:
     """字幕烧录：subtitles 滤镜（libass），视频+音频重编码输出 mp4。
 
-    AI 通过 video_index / subtitle_index 指定文件，builder 内强校验类型。
+    v1.3 sources 重构：input_paths[0]=视频、input_paths[1]=字幕（执行器按 sources 已排好）。
     """
-    video_path = input_paths[params["video_index"]]
-    subtitle_path = input_paths[params["subtitle_index"]]
+    video_path = input_paths[0]
+    subtitle_path = input_paths[1]
     if detect_kind(video_path) != "video":
-        raise ValueError(f"burn_subtitle video_index 指向非视频文件: {video_path}")
+        raise ValueError(f"burn_subtitle 主输入非视频文件: {video_path}")
     if detect_kind(subtitle_path) != "subtitle":
-        raise ValueError(f"burn_subtitle subtitle_index 指向非字幕文件: {subtitle_path}")
+        raise ValueError(f"burn_subtitle 第二输入非字幕文件: {subtitle_path}")
 
     font_size = int(params.get("font_size", 24))
     # 路径安全处理：
@@ -912,7 +911,8 @@ async def build_ffmpeg_command(
     """拼装 FFmpeg 命令序列（v1.3/阶段4：支持单操作展开多命令，如分段倒放）。
 
     Args:
-        input_paths: 输入文件路径列表（顺序 = 上传顺序 = file_indices 引用基准）
+        input_paths: 输入文件路径列表（执行器已按该步 sources 有序选好；顺序即多文件操作
+            的消费顺序。单文件操作即作用于其 [0]）
         output_dir: 输出目录，必须在 RESULT_DIR 下
         task_id: 任务 UUID，用作输出文件名前缀
         operation: 操作类型（tool name）
@@ -929,18 +929,19 @@ async def build_ffmpeg_command(
     Raises:
         ValueError: 路径不在白名单内、操作类型不支持、输入校验失败、扩展名非法
     """
-    # 1. 路径白名单（所有输入）
+    # 1. 路径白名单（所有输入）：允许 UPLOAD_DIR 与 RESULT_DIR 两个目录下文件。
+    #    v1.3 sources 重构：多步执行时第 N 步输入 = 上一步写到 RESULT_DIR/{task_id}/
+    #    的中间产物（白名单必须放行 RESULT_DIR，否则第 2 步起必失败 = 原 B1）。
+    #    执行器层已保证只把本任务上传文件与本任务中间产物传入，此处仅做目录级
+    #    路径穿越/外部目录防护。
     upload_dir = os.path.realpath(settings.UPLOAD_DIR)
     result_dir = os.path.realpath(settings.RESULT_DIR)
     for p in input_paths:
         real = os.path.realpath(p)
-        if not real.startswith(upload_dir + os.sep) and real != upload_dir:
+        if not _inside_dir(real, upload_dir) and not _inside_dir(real, result_dir):
             raise ValueError(f"非法输入路径: {p}")
-    if not result_dir.startswith(result_dir + os.sep) and result_dir != os.path.realpath(output_dir):
-        # output_dir 可能已经是 realpath，直接比较
-        pass
     real_output = os.path.realpath(output_dir)
-    if not real_output.startswith(result_dir + os.sep) and real_output != result_dir:
+    if not _inside_dir(real_output, result_dir):
         raise ValueError("非法输出路径")
 
     # 2. 操作与输入校验（数量 + 类型，来自 YAML 元数据）

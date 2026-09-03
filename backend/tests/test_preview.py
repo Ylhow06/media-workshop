@@ -43,6 +43,23 @@ class TestPreviewPlan:
         assert result["steps"][0]["params"]["text"] == "LOGO"
 
     @pytest.mark.asyncio
+    async def test_filenames_forwarded_to_llm(self):
+        """v1.3(甲)：预检前已上传 → filenames 写入用户消息，LLM 读到真实文件名，
+        避免追问'处理哪个文件/文件格式'等可由文件列表回答的问题。"""
+        from app.services.planner import preview_plan
+        mock_cc = AsyncMock(return_value=_mock_result(_tool_call("preview_response", {
+            "decision": "clarify",
+            "questions": [{"key": "k", "question": "q", "input": "text"}],
+        })))
+        with patch("app.services.planner.chat_completions", mock_cc) as mc:
+            await preview_plan("agnes", "把这两个视频拼起来",
+                               ["ab12.mp4", "cd34.mp4"], on_usage=None)
+        messages = mc.call_args.args[1]
+        user_content = messages[1]["content"]
+        assert "0: ab12.mp4" in user_content
+        assert "1: cd34.mp4" in user_content
+
+    @pytest.mark.asyncio
     async def test_plan_multi_steps(self):
         result = await self._run(_tool_call("preview_response", {
             "decision": "plan",

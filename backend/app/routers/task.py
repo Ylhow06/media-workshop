@@ -143,9 +143,17 @@ async def preview_task(
             # 计费失败不阻断预检
             pass
 
+    # v1.3：预检前已上传文件，解析 file_ids → 磁盘文件名清单（供 LLM 读到文件，减少无谓澄清）
+    filenames: list[str] = []
+    for fid in req.file_ids:
+        matches = [f for f in os.listdir(settings.UPLOAD_DIR) if f.startswith(fid)]
+        if not matches:
+            raise HTTPException(status_code=400, detail=f"上传文件不存在或已过期: {fid}")
+        filenames.append(matches[0])
+
     try:
         result = await preview_plan(
-            provider_id, req.description, req.clarify_history, on_usage=_on_usage
+            provider_id, req.description, filenames, req.clarify_history, on_usage=_on_usage
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))

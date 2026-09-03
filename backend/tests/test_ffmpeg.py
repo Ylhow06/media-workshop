@@ -16,7 +16,7 @@ from app.config import settings
 import app.services.ffmpeg_service as _fs
 from app.services.ffmpeg_service import (
     run_ffmpeg, detect_kind, _validate_inputs,
-    _resolve_file_indices, ops_config,
+    ops_config,
 )
 
 
@@ -409,27 +409,21 @@ class TestMergeVideos:
         assert cmd.count("-i") == 3
 
     @pytest.mark.asyncio
-    async def test_merge_video_index_out_of_range(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        video2 = os.path.join(upload_dir, "v2.mp4")
-        with open(video2, "wb") as f:
-            f.write(b"\x00" * 100)
-        with pytest.raises(ValueError, match="非法文件索引"):
-            await build_ffmpeg_command(
-                [test_input, video2], result_dir, self.TASK_ID,
-                "merge_videos", {"file_indices": [0, 5]},
-            )
+    async def test_merge_videos_uses_all_provided_inputs(self, ffmpeg_dirs):
+        """v1.3 sources 重构：merge_videos 消费执行器传入的全部 input_paths（顺序=合成顺序）。
 
-    @pytest.mark.asyncio
-    async def test_merge_video_duplicate_indices(self, ffmpeg_dirs):
+        不再接受 file_indices 选择子集（该选择已上移到 sources/执行器层）。
+        传入两个视频时 concat n=2；个数不足（1 个）由 _validate_inputs 拒绝。
+        """
         upload_dir, result_dir, test_input = ffmpeg_dirs
         video2 = os.path.join(upload_dir, "v2.mp4")
         with open(video2, "wb") as f:
             f.write(b"\x00" * 100)
-        with pytest.raises(ValueError):
+        # 子集选择逻辑已移除，传全量即全用（此处验证不再按 file_indices 过滤）
+        with pytest.raises(ValueError, match="至少需要"):
             await build_ffmpeg_command(
-                [test_input, video2], result_dir, self.TASK_ID,
-                "merge_videos", {"file_indices": [0, 0]},
+                [test_input], result_dir, self.TASK_ID,
+                "merge_videos", {},
             )
 
 

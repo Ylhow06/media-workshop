@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from datetime import datetime
 
 
@@ -88,6 +88,8 @@ class TaskCreateResponse(BaseModel):
 class TaskPreviewRequest(BaseModel):
     """执行前预检请求（阶段6）"""
     description: str
+    # v1.3：预检前先上传，携带已上传文件 id（多文件），供 LLM 读到真实文件名/类型
+    file_ids: list[str] = Field(default_factory=list)
     clarify_history: list[dict] | None = None   # 前端追加的澄清上下文
 
 

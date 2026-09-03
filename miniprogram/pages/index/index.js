@@ -326,16 +326,33 @@ Page({
     this.runPreviewAndCreate();
   },
 
-  /** 执行 preview→clarify→plan 确认循环；确认后走 doCreate */
+  /** v1.3 执行 preview→clarify→plan 确认循环。
+   *  (甲) 预检前先上传全部文件拿 file_ids，preview 携带 file_ids 让 LLM 读到文件名；
+   *   plan 确认后用已上传的 file_ids 直接建任务（不重复上传）。取消/失败清理孤儿上传。
+   */
   async runPreviewAndCreate() {
     const history = [];                 // 已累积澄清问答，发给后端作上下文
     this._clarifyResolve = null;
     this._planResolve = null;
     this._proceedCreate = false;
+    let uploadedIds = [];
+    let taskCreated = false;
     try {
+      // (甲) 先上传全部文件，拿到 file_ids（后续 preview / create 复用）
+      for (const f of this.data.files) {
+        const uploadRes = await this.uploadFile(f.path);
+        uploadedIds.push(uploadRes.file_id);
+      }
+      if (uploadedIds.length === 0) {
+        this.setData({ processing: false });
+        wx.showToast({ title: '没有可处理的上传文件', icon: 'none' });
+        return;
+      }
+
       for (;;) {
         const res = await app.request('/api/tasks/preview', 'POST', {
           description: this.data.description,
+          file_ids: uploadedIds,        // (甲) 让 LLM 读到真实文件名，减少无谓澄清
           clarify_history: history,
         });
         if (res.type === 'clarify') {
@@ -353,7 +370,7 @@ Page({
           const answers = this._clarifyAnswer || [];
           answers.forEach((a) => history.push({ key: a.key, question: a.question, answer: a.answer }));
           this._clarifyAnswer = null;
-          if (this._previewCancelled) { this._previewCancelled = false; return; }
+          if (this._previewCancelled) { this._previewCancelled = false; break; }
           continue;
         }
         // type === 'plan'
@@ -363,10 +380,26 @@ Page({
         });
         break;
       }
-      if (!this._proceedCreate) { this.setData({ processing: false }); return; }
-      await this.doCreateNormal();
+      if (!this._proceedCreate) {
+        // plan 取消 / 澄清取消 → 清理本次孤儿上传
+        if (uploadedIds.length > 0) await this.cleanupUploadedFiles(uploadedIds);
+        this.setData({ processing: false });
+        return;
+      }
+
+      // plan 确认：用已上传的 file_ids 直接建任务（不再重复上传）
+      const taskRes = await app.request('/api/tasks', 'POST', {
+        file_ids: uploadedIds,
+        description: this.data.description,
+        original_filename: this.data.files[0].name,
+      });
+      taskCreated = true;
+      uploadedIds = [];                 // 已归属任务，不再清理
+      this.setData({ taskId: taskRes.task_id, status: 'pending', processing: false });
+      this.startPolling(taskRes.task_id);
     } catch (e) {
-      // 网络失败或 422 等
+      // 网络失败或 422 等 → 清理未归属任务的孤儿上传
+      if (!taskCreated && uploadedIds.length > 0) await this.cleanupUploadedFiles(uploadedIds);
       this.setData({ processing: false, status: '' });
       wx.showToast({ title: (e && e.detail) || '预检失败，请重试', icon: 'none' });
     }
@@ -448,29 +481,7 @@ Page({
     }
   },
 
-  /** 正常分支：上传所有文件并创建任务（runPreviewAndCreate 确认后调用） */
-  async doCreateNormal() {
-    const uploadedIds = [];
-    let taskCreated = false;
-    try {
-      for (const f of this.data.files) {
-        const uploadRes = await this.uploadFile(f.path);
-        uploadedIds.push(uploadRes.file_id);
-      }
-      const taskRes = await app.request('/api/tasks', 'POST', {
-        file_ids: uploadedIds,
-        description: this.data.description,
-        original_filename: this.data.files[0].name
-      });
-      taskCreated = true;
-      this.setData({ taskId: taskRes.task_id, status: 'pending', processing: false });
-      this.startPolling(taskRes.task_id);
-    } catch (e) {
-      if (!taskCreated && uploadedIds.length > 0) await this.cleanupUploadedFiles(uploadedIds);
-      this.setData({ processing: false, status: '' });
-      wx.showToast({ title: (e && e.detail) || '提交失败', icon: 'none' });
-    }
-  },
+
 
   // v1.2.4：点击「继续处理」— 清空描述/files，进入继续处理状态
   continueProcess() {

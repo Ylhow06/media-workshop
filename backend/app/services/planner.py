@@ -27,16 +27,24 @@ def _build_user_message(description: str, filenames: list[str]) -> str:
     return f"文件列表:\n{file_list}\n\n用户要求: {description}"
 
 
-def _tool_calls_to_steps(tool_calls: list) -> list[dict]:
+def _tool_calls_to_steps(tool_calls: list, filenames: list[str]) -> list[dict]:
     """把接口返回的原始 tool_calls（通用 tool + action）映射为有序底层 operation steps。
 
+    Args:
+        tool_calls: LLM 返回的 tool_calls
+        filenames: 上传文件名称列表（顺序 0 起，长度=上传文件数，用于 source_ctx 校验 upN）
+
     Returns:
-        [{"operation": <底层 operation 名>, "params": {...}}, ...]
+        [{"operation": <底层 operation 名>, "params": {...}, "sources": [...]}, ...]
+        sources: 有序 [{role, ref}]，ref 顺序即传给 builder 的 input_paths 顺序
 
     Raises:
-        ValueError: 通用 tool/action 无法映射到底层 operation 时
+        ValueError: 通用 tool/action 无法映射到底层 operation 时 / sources 非法
     """
     steps: list[dict] = []
+    source_ctx = {"upload_count": len(filenames)}
+    # 当前可引用的最大前序步下标：处理第 i 个 step 时仅可引用 step0..i-1（前向/自引用拒绝）
+    allow_step_index = -1
     for tc in tool_calls or []:
         fn = (tc or {}).get("function", {}) or {}
         tool_name = fn.get("name")
@@ -52,8 +60,12 @@ def _tool_calls_to_steps(tool_calls: list) -> list[dict]:
         action = params.pop("action", None)
         if action is None:
             raise ValueError(f"通用 tool[{tool_name}] 缺少 action 子操作")
-        operation, op_params = resolve_tool(tool_name, action, params)
-        steps.append({"operation": operation, "params": op_params})
+        operation, op_params, sources = resolve_tool(
+            tool_name, action, params, source_ctx, allow_step_index=allow_step_index
+        )
+        steps.append({"operation": operation, "params": op_params, "sources": sources})
+        # 本步已产出（其输出可被后续引用），允许后续 step 引用到本步
+        allow_step_index += 1
     return steps
 
 
@@ -91,7 +103,7 @@ async def plan_operation(
         text = (result.message or "").strip()
         raise ValueError(text or UNSUPPORTED_MESSAGE)
 
-    steps = _tool_calls_to_steps(result.tool_calls)
+    steps = _tool_calls_to_steps(result.tool_calls, filenames)
     if not steps:
         raise ValueError(UNSUPPORTED_MESSAGE)
     logger.info("planner 拆出 %d 步 plan", len(steps))
@@ -146,7 +158,7 @@ async def replan_operation(
         text = (result.message or "").strip()
         raise ValueError(text or UNSUPPORTED_MESSAGE)
 
-    steps = _tool_calls_to_steps(result.tool_calls)
+    steps = _tool_calls_to_steps(result.tool_calls, filenames)
     if not steps:
         raise ValueError(UNSUPPORTED_MESSAGE)
     logger.info("planner replan 产出 %d 步剩余 steps", len(steps))
@@ -166,12 +178,15 @@ _PREVIEW_TOOL_GUIDE = (
 )
 
 _PREVIEW_SYSTEM = (
-    "你是多媒体处理任务的预检助手。用户将给出一个处理需求（可能附上下文），"
+    "你是多媒体处理任务的预检助手。用户将给出已上传文件列表与其处理需求，"
     "你需要判断该需求的关键执行参数是否明确。"
     "\n可用子操作：\n" + _PREVIEW_TOOL_GUIDE +
     "\n\n规则：\n"
+    "- 已上传文件列表在用户消息顶部，行号 'i: 文件名' 即文件引用序号 upN；"
+    "请基于这些真实文件名/类型判断，不要追问'要处理哪个文件''文件是什么格式'等"
+    "本可从文件列表得知的问题。\n"
     "- 若所有关键参数都已明确，输出 decision=plan，并给出按顺序执行的 steps"
-    "（每步 tool+action+params）。单步即可完成则只给 1 步。\n"
+    "（每步 tool+action+params，可带 sources 引用 upN/stepK）。单步即可完成则只给 1 步。\n"
     "- 若缺少执行所必需的关键参数（如压缩要目标质量/大小、加水印要水印文字与位置、"
     "变速要倍速等），输出 decision=clarify，列出最多 3 个最关键的澄清问题。\n"
     "- clarify 的每个 question 需给唯一 key、面向用户的中文问题 question、输入形式 "
@@ -232,6 +247,7 @@ PREVIEW_TOOL = {
 async def preview_plan(
     provider_id: str,
     description: str,
+    filenames: list[str] | None = None,
     clarify_history: list[dict] | None = None,
     on_usage=None,
 ) -> dict:
@@ -240,6 +256,7 @@ async def preview_plan(
     Args:
         provider_id: 平台内置模型 provider_id
         description: 用户任务描述
+        filenames: 已上传文件磁盘名清单（顺序 0 起，供 LLM 读到文件名/类型，减少无谓澄清）
         clarify_history: 前端追加的澄清回答上下文（列表，保留返回给用户）
         on_usage: 可选 usage 回调，透传给 llm_service 供上层计费
 
@@ -250,7 +267,11 @@ async def preview_plan(
     Raises:
         ValueError: AI 未返回有效 preview_response / 解析失败
     """
-    user_msg = f"用户需求: {description}"
+    file_lines = []
+    for i, fn in enumerate(filenames or []):
+        file_lines.append(f"{i}: {fn}")
+    user_msg = "已上传文件列表（顺序=序号，行号即文件索引 upN）：\n" + "\n".join(file_lines) if file_lines else ""
+    user_msg += f"\n用户需求: {description}"
     if clarify_history:
         # 说明式澄清为增量确认：保留用户上下文，避免 AI 反复问同一问题
         user_msg += (
@@ -282,14 +303,20 @@ async def preview_plan(
     decision = args.get("decision")
     if decision == "plan":
         steps_out: list[dict] = []
+        allow_step_index = -1
         for step in args.get("steps") or []:
             tool = step.get("tool")
             action = step.get("action")
             params = step.get("params") or {}
             if not isinstance(params, dict):
                 params = {}
-            operation, op_params = resolve_tool(tool, action, params)
-            steps_out.append({"operation": operation, "params": op_params})
+            # preview 无上传文件上下文：不传 source_ctx，upN 仅做语法/role 校验，
+            # 越界强校验在执行侧（process_task 带真实 filenames）做。
+            operation, op_params, sources = resolve_tool(
+                tool, action, params, allow_step_index=allow_step_index
+            )
+            steps_out.append({"operation": operation, "params": op_params, "sources": sources})
+            allow_step_index += 1
         if not steps_out:
             raise ValueError(UNSUPPORTED_MESSAGE)
         logger.info("preview 判定可规划：%d 步", len(steps_out))
