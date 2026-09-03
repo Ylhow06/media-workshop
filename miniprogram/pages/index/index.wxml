@@ -196,6 +196,7 @@
       <view class="plan-header">
         <text class="plan-title">AI 将按以下步骤处理</text>
       </view>
+      <view class="plan-hint">长视频或多步任务处理耗时较长，请耐心等待，可稍后到历史页查看进度。</view>
       <scroll-view class="plan-body" scroll-y>
         <view class="plan-step" wx:for="{{planSteps}}" wx:key="index">
           <text class="plan-step-no">{{index + 1}}.</text>

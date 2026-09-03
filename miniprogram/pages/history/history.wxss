@@ -182,6 +182,12 @@
   color: var(--error-color) !important;
 }
 
+/* v1.3：多步任务步骤进度 */
+.progress-value {
+  color: var(--primary-color) !important;
+  font-weight: 600;
+}
+
 .detail-actions {
   display: flex;
   align-items: center;

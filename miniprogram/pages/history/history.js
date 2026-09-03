@@ -82,9 +82,14 @@ Page({
       }));
       // 所有输入文件大小总和
       const totalSize = (files || []).reduce((sum, f) => sum + (f.file_size || 0), 0);
+      // v1.3：多步任务步骤进度（仅 processing 且多步时展示）
+      let stepText = '';
+      if (detail.status === 'processing' && detail.total_steps && detail.total_steps > 1) {
+        stepText = '正在处理第 ' + (detail.current_step || 1) + ' / ' + detail.total_steps + ' 步';
+      }
       const tasks = this.data.tasks.map(t => {
         if (t.task_id === taskId) {
-          return { ...t, _detail: { ...detail, files, totalSizeText: formatSize(totalSize) } };
+          return { ...t, _detail: { ...detail, files, totalSizeText: formatSize(totalSize), stepText } };
         }
         return t;
       });

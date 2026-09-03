@@ -42,6 +42,11 @@
           <text class="detail-label">源文件大小</text>
           <text class="detail-value">{{item._detail.totalSizeText || item.fileSizeText}}</text>
         </view>
+        <!-- v1.3：多步任务步骤进度 -->
+        <view class="detail-row" wx:if="{{item._detail.stepText}}">
+          <text class="detail-label">处理进度</text>
+          <text class="detail-value progress-value">{{item._detail.stepText}}</text>
+        </view>
         <!-- v1.2.4：结果文件名（成功任务） -->
         <view class="detail-row" wx:if="{{item.status === 'success'}}">
           <text class="detail-label">结果文件名</text>

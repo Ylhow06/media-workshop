@@ -75,7 +75,7 @@
       </view>
       <view class="op-item">
         <text class="op-name">倒放</text>
-        <text class="op-desc">让视频或音频倒着播放，视频支持 1 分钟以内（需占用较多内存）</text>
+        <text class="op-desc">让视频或音频倒着播放，视频支持自动分段倒放（长视频处理较慢）</text>
         <text class="op-example">"把视频倒过来播放"、"倒放这段音频"</text>
       </view>
       <!-- v1.2.0 新增：多文件操作 -->

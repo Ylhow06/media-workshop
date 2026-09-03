@@ -563,12 +563,17 @@ Page({
 
   getStageText(res) {
     const map = {
-      pending: 'AI分析任务中',
-      processing: res.operation_type ? '正在处理文件' : '生成处理参数',
+      pending: 'AI 分析任务中',
+      processing: res.operation_type ? '正在处理文件' : 'AI 生成处理步骤',
       success: '处理完成',
       failed: '处理失败'
     };
-    return map[res.status] || '处理中';
+    let text = map[res.status] || '处理中';
+    // v1.3：多步任务显示步骤进度
+    if (res.status === 'processing' && res.total_steps && res.total_steps > 1) {
+      text = '正在处理第 ' + (res.current_step || 1) + ' / ' + res.total_steps + ' 步';
+    }
+    return text;
   },
 
   previewFile() {
