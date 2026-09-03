@@ -12,7 +12,6 @@ os.environ.setdefault("WECHAT_APPID", "wx_test")
 os.environ.setdefault("WECHAT_SECRET", "test_secret")
 os.environ.setdefault("JWT_SECRET", "test-jwt-secret-for-testing")
 os.environ.setdefault("JWT_EXPIRE_HOURS", "720")
-os.environ.setdefault("API_KEY_ENCRYPTION_SECRET", "test-aes-secret-for-testing-only")
 os.environ.setdefault("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 os.environ.setdefault("UPLOAD_DIR", "./data/uploads")
 os.environ.setdefault("RESULT_DIR", "./data/results")
@@ -38,7 +37,6 @@ os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 from app.database import Base, get_db
 from app.main import app
 from app.models.user import User
-from app.models.api_key import APIKey
 from app.models.task import Task
 from app.models.agreement import Agreement
 from app.models.task_file import TaskFile  # v1.2.0：确保 Base.metadata 包含 task_files 表
@@ -73,7 +71,6 @@ def setup_db():
     """每个测试前重建表"""
     # 确保所有模型都已注册到 Base.metadata（防止 app.main 导入导致 Base 实例不一致）
     from app.models.user import User        # noqa: F401
-    from app.models.api_key import APIKey   # noqa: F401
     from app.models.task import Task        # noqa: F401
     from app.models.agreement import Agreement  # noqa: F401
     from app.models.task_file import TaskFile  # noqa: F401
@@ -123,11 +120,6 @@ def auth_headers(auth_token):
 
 
 @pytest.fixture
-def test_user_with_api_key(db_session, test_user):
-    """创建已配置 API Key 的测试用户"""
-    from app.services.encryption_service import encrypt
-    encrypted = encrypt("sk-test-key-for-integration-test")
-    apikey = APIKey(user_id=test_user.id, encrypted_key=encrypted, service_mode="deepseek")
-    db_session.add(apikey)
-    db_session.commit()
+def test_user_with_api_key(test_user):
+    """v1.3 去 API Key：与 test_user 等价（用户始终可用平台默认模型），保留名兼容历史用例"""
     return test_user

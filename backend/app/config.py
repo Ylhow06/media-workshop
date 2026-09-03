@@ -13,10 +13,7 @@ class Settings:
     JWT_SECRET: str = os.getenv("JWT_SECRET", "dev-secret-change-me")
     JWT_EXPIRE_HOURS: int = int(os.getenv("JWT_EXPIRE_HOURS", "720"))
 
-    # AES 加密
-    API_KEY_ENCRYPTION_SECRET: str = os.getenv("API_KEY_ENCRYPTION_SECRET", "dev-secret-change-me")
-
-    # DeepSeek
+    # DeepSeek（平台内置付费模型 base_url，providers.yaml 经 ${DEEPSEEK_BASE_URL} 引用）
     DEEPSEEK_BASE_URL: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 
     # 文件存储
@@ -95,10 +92,6 @@ class Settings:
     CREDIT_DOWNGRADE_THRESHOLD: int = int(os.getenv("CREDIT_DOWNGRADE_THRESHOLD", "0"))
     # 新用户所选模型的默认 provider_id（指向 providers.yaml 的默认免费模型）
     DEFAULT_PROVIDER_ID: str = os.getenv("DEFAULT_PROVIDER_ID", "agnes")
-
-    @property
-    def has_agnes_key(self) -> bool:
-        return bool(self.AGNES_API_KEY.strip())
 
 
 settings = Settings()

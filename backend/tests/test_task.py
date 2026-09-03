@@ -454,19 +454,13 @@ class TestReuseTask:
         """跨用户复用旧任务 → 404"""
         from app.models.task import Task
         from app.models.user import User
-        from app.models.api_key import APIKey
         from app.services.auth_service import create_token
-        from app.services.encryption_service import encrypt
 
-        # 创建另一个用户并配置 API Key
+        # 创建另一个普通用户（v1.3 无 API Key 概念，仍应拦截跨用户复用）
         other_user = User(openid="other_openid_xyz", nickname="其他用户")
         db_session.add(other_user)
         db_session.commit()
         db_session.refresh(other_user)
-        encrypted = encrypt("sk-other")
-        other_key = APIKey(user_id=other_user.id, encrypted_key=encrypted, service_mode="deepseek")
-        db_session.add(other_key)
-        db_session.commit()
         other_token = create_token(other_user.openid, other_user.id)
         other_headers = {"Authorization": f"Bearer {other_token}"}
 

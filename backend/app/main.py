@@ -10,7 +10,7 @@ from uvicorn.logging import AccessFormatter, DefaultFormatter
 
 from app.config import settings
 from app.database import init_db
-from app.routers import auth, upload, task, api_key, download, user, agreement, credit
+from app.routers import auth, upload, task, download, user, agreement, credit
 from app.seed_data import AGREEMENT_SEEDS
 from app.tasks import init_arq_pool, close_arq_pool
 
@@ -113,7 +113,6 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(upload.router)
 app.include_router(task.router)
-app.include_router(api_key.router)
 app.include_router(download.router)
 app.include_router(user.router)
 app.include_router(agreement.router)
