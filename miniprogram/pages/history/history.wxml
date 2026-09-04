@@ -65,7 +65,20 @@
         </view>
         <view class="detail-row" wx:if="{{item._detail.ffmpeg_command}}">
           <text class="detail-label">FFmpeg命令</text>
-          <text class="detail-value cmd-value">{{item._detail.ffmpeg_command}}</text>
+          <view
+            class="detail-value cmd-area"
+            catchtap="toggleCmd"
+            data-id="{{item.task_id}}"
+            wx:if="{{item._detail.cmdCollapsible}}"
+          >
+            <text class="cmd-value">{{item._detail.cmdExpanded ? item._detail.ffmpeg_command : item._detail.cmdPreview}}</text>
+            <view class="cmd-toggle">
+              {{item._detail.cmdExpanded ? '收起' : '展开全文'}}
+            </view>
+          </view>
+          <view class="detail-value" wx:else>
+            <text class="cmd-value">{{item._detail.ffmpeg_command}}</text>
+          </view>
         </view>
         <view class="detail-row" wx:if="{{item._detail.error_message}}">
           <text class="detail-label">错误信息</text>

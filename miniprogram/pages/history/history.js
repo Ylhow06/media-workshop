@@ -87,14 +87,56 @@ Page({
       if (detail.status === 'processing' && detail.total_steps && detail.total_steps > 1) {
         stepText = '正在处理第 ' + (detail.current_step || 1) + ' / ' + detail.total_steps + ' 步';
       }
+      // 长 FFmpeg 命令折叠：命令过多/过长时默认只展示前两行，并提供"展开全文"
+      const { cmdCollapsible, cmdPreview } = this._buildCmdPreview(detail.ffmpeg_command || '');
       const tasks = this.data.tasks.map(t => {
         if (t.task_id === taskId) {
-          return { ...t, _detail: { ...detail, files, totalSizeText: formatSize(totalSize), stepText } };
+          return {
+            ...t,
+            _detail: {
+              ...detail, files, totalSizeText: formatSize(totalSize), stepText,
+              cmdExpanded: false, cmdCollapsible, cmdPreview,
+            },
+          };
         }
         return t;
       });
       this.setData({ tasks });
     } catch (e) { /* ignore */ }
+  },
+
+  // 计算 FFmpeg 命令折叠状态：超过 2 行或单行超长（>200 字符）才折叠
+  _buildCmdPreview(rawCmd) {
+    if (!rawCmd) return { cmdCollapsible: false, cmdPreview: '' };
+    const MAX_LINES = 2;
+    const MAX_CHARS = 200;
+    const lines = rawCmd.split('\n').filter(Boolean);
+    const needByLines = lines.length > MAX_LINES;
+    const needByChars = !needByLines && rawCmd.length > MAX_CHARS;
+    if (!needByLines && !needByChars) {
+      return { cmdCollapsible: false, cmdPreview: rawCmd };
+    }
+    let preview = rawCmd;
+    if (needByLines) {
+      preview = lines.slice(0, MAX_LINES).join('\n');
+    }
+    if (preview.length > MAX_CHARS) {
+      preview = preview.slice(0, MAX_CHARS);
+    }
+    preview += '\n…';
+    return { cmdCollapsible: true, cmdPreview: preview };
+  },
+
+  // 展开/收起 FFmpeg 命令
+  toggleCmd(e) {
+    const taskId = e.currentTarget.dataset.id;
+    const tasks = this.data.tasks.map(t => {
+      if (t.task_id === taskId && t._detail) {
+        return { ...t, _detail: { ...t._detail, cmdExpanded: !t._detail.cmdExpanded } };
+      }
+      return t;
+    });
+    this.setData({ tasks });
   },
 
   previewFile(e) {

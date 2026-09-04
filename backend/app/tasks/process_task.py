@@ -290,6 +290,7 @@ async def process_media_task(ctx, task_id: str):
         total_steps = len(steps)
         done = 0                       # 已成功完成的步数（= 已产出的 step 序号）
         step_outputs: dict[int, str] = {}   # 产出序号 → 输出文件路径（供 stepK 引用）
+        step_cmds: dict[int, str] = {}      # 产出序号 → 该步命令（多步完整保留；replan 同一步覆盖旧规划）
         workdir = _step_workdir(task.task_id)  # 中间产物目录 RESULT_DIR/{task_id}
         result_path: str | None = None
         replan_count = 0
@@ -326,7 +327,6 @@ async def process_media_task(ctx, task_id: str):
                     logger.warning(
                         f"task {task.task_id} 第 {done + 1} 步 sources 前向引用，回退链式默认: {e}"
                     )
-                    step_sources = []
                     step_inputs = _resolve_step_inputs(
                         [], input_paths, upload_kinds, step_outputs, step_idx,
                     )
@@ -383,8 +383,10 @@ async def process_media_task(ctx, task_id: str):
                 pending = new_pending
                 continue
 
-            # 记录本步全部命令（展示）
-            task.ffmpeg_command = " && ".join(" ".join(c) for c in commands)
+            # 记录本步全部命令：按产出序号累积（多步保留每一步，最终换行拼接；
+            # replan 重跑同一步时以同 key 覆盖，不残留旧规划）
+            step_cmds[step_idx] = " && ".join(" ".join(c) for c in commands)
+            task.ffmpeg_command = "\n".join(step_cmds[k] for k in sorted(step_cmds))
             db.commit()
 
             # 6c. 逐条执行命令（瞬时失败确定性重试 1 次；任一条失败则该步失败→replan）

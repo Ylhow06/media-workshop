@@ -165,6 +165,21 @@
   line-height: 1.6;
   white-space: pre-wrap;      /* 多条命令分行展示 */
   word-break: break-all;
+  display: block;
+}
+
+/* 长 FFmpeg 命令：点击展开/收起 */
+.cmd-area {
+  padding-bottom: 8rpx;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cmd-toggle {
+  font-size: 22rpx;
+  color: var(--primary-color);
+  margin-top: 8rpx;
+  padding: 0 12rpx;
+  text-align: right;
 }
 
 .detail-files {

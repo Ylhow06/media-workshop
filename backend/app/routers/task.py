@@ -88,7 +88,8 @@ def _sanitize_ffmpeg(cmd: str | None) -> str | None:
         return None
     roots = _sensitive_dir_roots()
     lines = []
-    for line in cmd.split(" && "):
+    # 兼容两种命令边界：步内多命令以 " && " 连接；多步任务各步以换行拼接
+    for line in cmd.replace("\n", " && ").split(" && "):
         # 逐 token 处理：仅替换以敏感根开头的路径 token，其余原样保留（含空 token 以还原空格）
         masked = [
             os.path.basename(_path_normalize(tok)) if _is_server_path(tok, roots) else tok

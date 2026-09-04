@@ -132,6 +132,13 @@ class TestExecutorLoop:
         assert task.status == "success"
         assert task.current_step == 2
         assert task.result_path == captured[1][3]
+        # v1.3 修复：ffmpeg_command 完整保留每步命令（换行分隔），而非只留最后一步
+        assert task.ffmpeg_command is not None
+        assert "\n" in task.ffmpeg_command
+        cmd_lines = task.ffmpeg_command.split("\n")
+        assert len(cmd_lines) == 2
+        assert cmd_lines[0] == " ".join(["ffmpeg", "-y", "-i", captured[0][0][0], captured[0][3]])
+        assert cmd_lines[1] == " ".join(["ffmpeg", "-y", "-i", captured[1][0][0], captured[1][3]])
 
     @pytest.mark.asyncio
     async def test_multi_file_step_then_chain(self, db_session):
