@@ -163,6 +163,8 @@
   padding: 8rpx 12rpx;
   border-radius: 4rpx;
   line-height: 1.6;
+  white-space: pre-wrap;      /* 多条命令分行展示 */
+  word-break: break-all;
 }
 
 .detail-files {

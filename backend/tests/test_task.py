@@ -158,7 +158,7 @@ class TestGetTask:
 
     @pytest.mark.asyncio
     async def test_get_task_sanitizes_all_input_paths(self, client, auth_headers, test_user_with_api_key, db_session):
-        """多文件任务的 ffmpeg 命令脱敏覆盖所有输入路径（input0/input1/...）"""
+        """多文件任务的 ffmpeg 命令按目录识别脱敏：输入路径仅保留文件名，不泄露服务器目录"""
         upload_dir = settings.UPLOAD_DIR
         fids = ["sfid1", "sfid2"]
         paths = []
@@ -186,14 +186,64 @@ class TestGetTask:
         get_resp = client.get(f"/api/tasks/{task_id}", headers=auth_headers)
         assert get_resp.status_code == 200
         display_cmd = get_resp.json()["ffmpeg_command"]
-        # 两个输入路径都脱敏为 input0/input1，且不含真实路径
-        assert paths[0] not in display_cmd
-        assert paths[1] not in display_cmd
-        assert "input0" in display_cmd
-        assert "input1" in display_cmd
+        # 两个输入的真实目录路径被抹去、仅保留文件名
+        for p in paths:
+            assert p not in display_cmd
+            assert os.path.basename(p) in display_cmd
 
         for p in paths:
             os.remove(p)
+
+    @pytest.mark.asyncio
+    async def test_get_task_sanitizes_results_temp_and_splits_lines(
+        self, client, auth_headers, test_user_with_api_key, db_session,
+    ):
+        """目录识别覆盖 RESULT_DIR 中间/临时产物（reverse 分段/concat/水印），且多命令分行展示"""
+        upload_dir = settings.UPLOAD_DIR
+        result_dir = settings.RESULT_DIR
+        fid = "sfid_tmp"
+        src = os.path.join(upload_dir, f"{fid}.mp4")
+        with open(src, "wb") as f:
+            f.write(b"\x00" * 100)
+
+        create_resp = client.post(
+            "/api/tasks",
+            headers=auth_headers,
+            json={"file_id": fid, "description": "倒放", "original_filename": "v.mp4"},
+        )
+        task_id = create_resp.json()["task_id"]
+
+        # 模拟 reverse 分段倒放的多命令序列：输入在 uploads、各中间/结果在 results
+        base = os.path.join(result_dir, task_id)
+        seg = f"{base}_seg1.mp4"
+        rseg = f"{base}_rseg1.mp4"
+        concat_list = f"{base}_concat.txt"
+        final = f"{base}.mp4"
+        wm = final.replace(".mp4", "_wm.png")
+        cmd = (
+            f"ffmpeg -y -i {src} -an -c:v libx264 {seg} && "
+            f"ffmpeg -y -i {seg} -vf reverse -an -c:v libx264 {rseg} && "
+            f"ffmpeg -y -f concat -safe 0 -i {concat_list} -i {wm} -c:v libx264 {final}"
+        )
+        from app.models.task import Task
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        task.ffmpeg_command = cmd
+        db_session.commit()
+
+        get_resp = client.get(f"/api/tasks/{task_id}", headers=auth_headers)
+        assert get_resp.status_code == 200
+        display_cmd = get_resp.json()["ffmpeg_command"]
+        # 不泄露 uploads / results 目录及任何中间产物完整路径
+        for p in [src, seg, rseg, concat_list, wm, final]:
+            assert p not in display_cmd
+        # 多命令分行展示
+        assert "\n" in display_cmd
+        # 各路径的文件名得以保留（便于阅读）
+        for name in [os.path.basename(seg), os.path.basename(rseg),
+                     os.path.basename(final), os.path.basename(wm)]:
+            assert name in display_cmd
+
+        os.remove(src)
 
 
 class TestUploadImage:

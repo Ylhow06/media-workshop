@@ -32,36 +32,70 @@ from app.services.planner import preview_plan
 from app.services.provider_config import providers_config
 
 
-def _sanitize_ffmpeg(cmd: str | None, input_paths: list[str], result_path: str | None) -> str | None:
-    """将 ffmpeg 命令中的实际文件路径替换为 input0/input1/.../output/watermark 占位符。
+def _path_normalize(p: str) -> str:
+    """路径规范化：统一分隔符、去掉末尾分隔符与空白，用于跨平台前缀比对。"""
+    s = p.replace("\\", "/").strip().strip("'\"")
+    while s.endswith("/"):
+        s = s[:-1]
+    return s
 
-    Args:
-        cmd: 原始 ffmpeg 命令
-        input_paths: 全部输入文件路径（多文件时按序替换为 input0/input1/...）
-        result_path: 结果文件路径（替换为 output），若存在水印 PNG 同时脱敏
+
+def _sensitive_dir_roots() -> list[str]:
+    """返回应脱敏的服务器目录根（脱敏边界，按长度降序）。
+
+    覆盖 settings.UPLOAD_DIR / RESULT_DIR。命令中的路径可能是相对路径
+    （os.path.join 得到的 ./data/uploads/...，常见于测试）也可能是绝对路径
+    （生产 /data/uploads/...、concat 列表内 abspath 等），故同时收录两者。
+    """
+    roots: set[str] = set()
+    for raw in (settings.UPLOAD_DIR, settings.RESULT_DIR):
+        if not raw:
+            continue
+        roots.add(_path_normalize(raw))                    # 保留原始（可能为相对）
+        roots.add(_path_normalize(os.path.realpath(raw)))  # 绝对/真实路径（解析符号链接）
+    return sorted(roots, key=len, reverse=True)
+
+
+def _is_server_path(token: str, roots: list[str]) -> bool:
+    """判断 token 是否为 UPLOAD_DIR / RESULT_DIR 下的真实文件路径（目录识别）。
+
+    仅当 token 本身以敏感根开头时才判定为服务器路径，从而：
+    - 独立文件路径（-i 后、命令末尾输出、concat 列表等）命中 → 脱敏
+    - 滤镜内嵌路径（subtitles=filename='...'、filter_complex 内参数等）不以根开头，
+      保持原样（避免破坏 filter 语法）
+    """
+    norm = _path_normalize(token)
+    if not norm:
+        return False
+    for root in roots:
+        if norm == root or norm.startswith(root + "/"):
+            return True
+    return False
+
+
+def _sanitize_ffmpeg(cmd: str | None) -> str | None:
+    """目录识别脱敏：把命令中落在 UPLOAD_DIR/RESULT_DIR 下的真实文件路径
+    抹去目录前缀、仅保留文件名；多条命令（&& 拼接）分行展示。
+
+    相比旧的「精确字符串替换 input_paths/result_path」，目录识别无需枚举每个
+    具体文件，即可覆盖输入、结果及所有中间/临时产物（reverse 分段 *_seg/*_rseg、
+    *_silent、*_audio_rev、concat 列表文件、水印 _wm.png、多步链式中间文件等）。
 
     Returns:
-        脱敏后的命令字符串；cmd 为空时返回 None
+        脱敏后的命令字符串（保留原命令逻辑，仅目录被替换为文件名）；空命令返回 None
     """
     if not cmd:
         return None
-    for i, p in enumerate(input_paths):
-        if p:
-            cmd = cmd.replace(p, f"input{i}")
-    if result_path:
-        cmd = cmd.replace(result_path, "output")
-        wm_path = result_path.replace(".mp4", "_wm.png")
-        cmd = cmd.replace(wm_path, "watermark")
-    return cmd
-
-
-def _get_task_input_paths(db: Session, task: Task) -> list[str]:
-    """读取任务的全部输入路径（多文件任务从 task_files；单文件回退 tasks.input_path）。"""
-    stmt = select(TaskFile).where(TaskFile.task_id == task.task_id).order_by(TaskFile.seq)
-    records = list(db.execute(stmt).scalars().all())
-    if records:
-        return [r.input_path for r in records]
-    return [task.input_path] if task.input_path else []
+    roots = _sensitive_dir_roots()
+    lines = []
+    for line in cmd.split(" && "):
+        # 逐 token 处理：仅替换以敏感根开头的路径 token，其余原样保留（含空 token 以还原空格）
+        masked = [
+            os.path.basename(_path_normalize(tok)) if _is_server_path(tok, roots) else tok
+            for tok in line.split(" ")
+        ]
+        lines.append(" ".join(masked))
+    return "\n".join(lines)
 
 
 def _get_result_ext(task: Task) -> str | None:
@@ -299,9 +333,7 @@ async def get_task(
         except json.JSONDecodeError:
             ai_params = task.ai_params
 
-    display_cmd = _sanitize_ffmpeg(
-        task.ffmpeg_command, _get_task_input_paths(db, task), task.result_path
-    )
+    display_cmd = _sanitize_ffmpeg(task.ffmpeg_command)
 
     # v1.3：解析 plan 步数（total_steps）；无 plan 时视为单步
     total_steps = _get_plan_total_steps(task)
