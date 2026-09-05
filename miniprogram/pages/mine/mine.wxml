@@ -163,7 +163,6 @@
             <text class="provider-item-tag {{item.is_free ? 'free' : 'paid'}}">{{item.is_free ? '免费' : '积分'}}</text>
             <text class="provider-item-tag fee" wx:if="{{!item.is_free}}">{{item.credit_multiplier}}x</text>
           </view>
-          <view class="provider-item-check" wx:if="{{item.provider_id === selectedProviderId}}">✓</view>
         </view>
       </scroll-view>
       <button class="provider-done-btn" bindtap="closeProviderPicker">完成</button>

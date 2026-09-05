@@ -151,6 +151,23 @@ class TestSourcesErrors:
                     {"sources": [{"ref": "up0"}, {"ref": "step0"}]},
                     source_ctx={"upload_count": 2}, allow_step_index=-1)
 
+    def test_multi_file_off_by_one_previous_step_normalized(self):
+        """模型对'紧邻上一步产物'按 1 起写 step1，执行层 0 起 → 归一为 step0
+        （真实样本：change_speed(up0) → merge(step1, up1)，其中 step1 实指 step0）。"""
+        _, _, sources = resolve(
+            "combine", "merge_videos",
+            {"sources": [{"ref": "step1"}, {"ref": "up1"}]},
+            source_ctx={"upload_count": 2}, allow_step_index=0,
+        )
+        assert [s["ref"] for s in sources] == ["step0", "up1"]
+
+    def test_multi_file_real_forward_ref_still_rejected(self):
+        """off-by-one 只放宽"最近产物"一个号：step2（已产出 0/1 时）仍是真前向引用。"""
+        with pytest.raises(ValueError, match="越界/前向"):
+            resolve("combine", "merge_videos",
+                    {"sources": [{"ref": "up0"}, {"ref": "step2"}]},
+                    source_ctx={"upload_count": 2}, allow_step_index=0)
+
     def test_unknown_ref(self):
         with pytest.raises(ValueError, match="未知的 source"):
             resolve("codec", "compress",

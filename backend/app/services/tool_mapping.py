@@ -161,7 +161,14 @@ def _parse_ref(ref: str, upload_count: int | None, allow_step_index: int) -> tup
         if k < 0:
             raise SourceSpecError(f"非法的前序输出引用: {ref}")
         if k > allow_step_index:
-            raise SourceSpecError(f"前序输出引用越界/前向引用: {ref}（最多引用已执行到第 {allow_step_index} 步）")
+            # 模型常把"紧邻上一步产物"按 1 起编号：第 N 步引用第 1 步产物写成 step1
+            # （执行层 0 起，应为 step0）。当引用号恰比已产出数多 1（即最近一个产出的
+            # 1 起编号）时归一为 0 起的最近产物，避免合法多步 plan 被误判前向引用
+            # （样本：change_speed(up0) → merge(step1, up1) 的 step1 实指 step0）。
+            if allow_step_index >= 0 and k == allow_step_index + 1:
+                k = allow_step_index
+            else:
+                raise SourceSpecError(f"前序输出引用越界/前向引用: {ref}（最多引用已执行到第 {allow_step_index} 步）")
         return "step", k
     raise SourceSpecError(f"未知的 source 引用（须为 upN 或 stepK）: {ref}")
 
@@ -185,9 +192,9 @@ def _normalize_sources(
     # 单文件操作：AI 可省略 sources → 返回空列表，由执行器按链式规则补默认输入：
     #   第 1 步 = 主上传文件 up0；第 N>1 步 = 上一步输出（线性链继续，无需 AI 写 stepK）。
     #   AI 显式给 ref 时须为 1 个（可引用上传 upN 或前序 stepK）。
-    #   ★ 前向/越界 stepK 在此不拒绝（模型对线性链前序编号常有 0/1 偏移，如把紧邻上一步
-    #     写成 step1）；语法与上传越界仍校验。真正的可解析性由执行器 _resolve_step_inputs
-    #     判定，单输入步骤遇前向引用会回退链式默认。
+    #   ★ 单文件步骤的 stepK 做语法/上传越界校验即可（_parse_ref 允许紧邻前序的 1 起编号
+    #     归一到 0 起）；真正的可解析性由执行器 _resolve_step_inputs 判定，
+    #     单输入步骤遇前向引用会回退链式默认。
     if src_spec is None:
         if not raw_sources:
             return []
@@ -195,11 +202,12 @@ def _normalize_sources(
             raise SourceSpecError("单文件操作 sources 应只引用 1 个文件")
         item = raw_sources[0]
         if isinstance(item, dict):
-            _parse_ref(item.get("ref", ""), upload_count, allow_step_index=10**9)
-            return [{"role": item.get("role", "main"), "ref": item["ref"]}]
+            ref = item.get("ref", "")
+            kind, n = _parse_ref(ref, upload_count, allow_step_index=10**9)
+            return [{"role": item.get("role", "main"), "ref": f"{kind}{n}"}]
         if isinstance(item, str):
-            _parse_ref(item, upload_count, allow_step_index=10**9)
-            return [{"role": "main", "ref": item}]
+            kind, n = _parse_ref(item, upload_count, allow_step_index=10**9)
+            return [{"role": "main", "ref": f"{kind}{n}"}]
         raise SourceSpecError(f"单文件操作 sources 元素非法: {item!r}")
 
     # 固定多角色：role 列表即 input_paths 位置语义
@@ -214,15 +222,15 @@ def _normalize_sources(
         for role, item in zip(src_spec, raw_sources):
             if isinstance(item, dict):
                 ref = item.get("ref")
-                _parse_ref(ref, upload_count, allow_step_index)
+                kind, n = _parse_ref(ref, upload_count, allow_step_index)
                 given_role = item.get("role", role)
                 if given_role != role:
                     raise SourceSpecError(
                         f"sources 角色不符：位置 {role} 给了 {given_role}")
-                out.append({"role": role, "ref": ref})
+                out.append({"role": role, "ref": f"{kind}{n}"})
             elif isinstance(item, str):
-                _parse_ref(item, upload_count, allow_step_index)
-                out.append({"role": role, "ref": item})
+                kind, n = _parse_ref(item, upload_count, allow_step_index)
+                out.append({"role": role, "ref": f"{kind}{n}"})
             else:
                 raise SourceSpecError(f"sources 元素非法: {item!r}")
         return out
@@ -238,11 +246,11 @@ def _normalize_sources(
         for item in raw_sources:
             if isinstance(item, dict):
                 ref = item.get("ref")
-                _parse_ref(ref, upload_count, allow_step_index)
-                out.append({"role": item.get("role", kind), "ref": ref})
+                knd, n = _parse_ref(ref, upload_count, allow_step_index)
+                out.append({"role": item.get("role", kind), "ref": f"{knd}{n}"})
             elif isinstance(item, str):
-                _parse_ref(item, upload_count, allow_step_index)
-                out.append({"role": kind, "ref": item})
+                knd, n = _parse_ref(item, upload_count, allow_step_index)
+                out.append({"role": kind, "ref": f"{knd}{n}"})
             else:
                 raise SourceSpecError(f"sources 元素非法: {item!r}")
         return out

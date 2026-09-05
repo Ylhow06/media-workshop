@@ -17,7 +17,7 @@
 # 占位符规则：值形如 ${VAR} 时在启动时解析环境变量；变量缺失且该条目 enabled
 # 则 fail-fast（拒启）。非 ${} 形式视为字面量直接使用。
 providers:
-  - name: "Agnes 免费模型"
+  - name: "Agnes"
     provider_id: "agnes"
     base_url: "${AGNES_BASE_URL}"
     api_key: "${AGNES_API_KEY}"

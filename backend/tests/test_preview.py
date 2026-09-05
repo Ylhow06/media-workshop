@@ -224,3 +224,52 @@ async def test_preview_plan_top_level_sources_merged():
     assert set(step["params"]) == {"position"}
     assert [s["ref"] for s in step["sources"]] == ["up0", "up1"]
     assert [s["role"] for s in step["sources"]] == ["video", "image"]
+
+
+# ─── "拼接开倍速"死循环澄清回归（v1.3.0） ───
+
+
+@pytest.mark.asyncio
+async def test_speed_wrong_key_and_step_off_by_one_resolved():
+    """样本回归：模型把倍速写成非标准键 ratio（应 speed），merge 又把上一步产物
+    按 1 起写成 step1（应 step0）。用户已答过 required_change_speed_speed，
+    后端应确定性回填 speed + 归一 step 引用，直接返回 plan 而非反复澄清。"""
+    from app.services.planner import preview_plan
+    mock_cc = AsyncMock(return_value=_mock_result(_tool_call("preview_response", {
+        "decision": "plan",
+        "steps": [
+            {"tool": "timeline", "action": "speed",
+             "params": {"ratio": 2}, "sources": ["up0"]},
+            {"tool": "combine", "action": "merge_videos",
+             "sources": ["step1", "up1"]},
+        ],
+    })))
+    history = [
+        {"key": "required_change_speed_speed", "question": "变速还缺倍速", "answer": "2"},
+    ]
+    with patch("app.services.planner.chat_completions", mock_cc):
+        result = await preview_plan("agnes", "拼接开倍速", clarify_history=history)
+    assert result["type"] == "plan"
+    step_speed, step_merge = result["steps"]
+    assert step_speed["operation"] == "change_speed"
+    assert step_speed["params"] == {"speed": "2"}          # ratio 丢弃后由历史答案回填
+    assert [s["ref"] for s in step_speed["sources"]] == ["up0"]
+    assert step_merge["operation"] == "merge_videos"
+    assert [s["ref"] for s in step_merge["sources"]] == ["step0", "up1"]
+
+
+@pytest.mark.asyncio
+async def test_speed_wrong_key_without_history_still_clarify():
+    """无历史答案时，模型把倍速写成 ratio → 仍走缺参自动澄清（原防线保留）。"""
+    from app.services.planner import preview_plan
+    mock_cc = AsyncMock(return_value=_mock_result(_tool_call("preview_response", {
+        "decision": "plan",
+        "steps": [
+            {"tool": "timeline", "action": "speed",
+             "params": {"ratio": 2}, "sources": ["up0"]},
+        ],
+    })))
+    with patch("app.services.planner.chat_completions", mock_cc):
+        result = await preview_plan("agnes", "把第一个视频开2倍速")
+    assert result["type"] == "clarify"
+    assert result["questions"][0]["key"] == "required_change_speed_speed"

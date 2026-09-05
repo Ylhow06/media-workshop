@@ -229,6 +229,26 @@ _PREVIEW_TOOL_GUIDE = (
     "audio_track(replace/add_track/remove)"
 )
 
+# 各 action 的 params 标准键对照（与 tool_mapping.MAPPING 白名单 / prompts.TOOLS 保持一致）。
+# 模型若自造同义键（如倍速写 ratio/rate/times 而非 speed），会被白名单过滤丢弃 → 误判
+# "缺必填参数" → 反复自动澄清（真实样本：拼接开倍速，speed 值已答多次仍循环追问变速缺倍速）。
+_PREVIEW_PARAM_GUIDE = (
+    "步骤的 params 必须使用下面列出的标准参数键，禁止自造/改写同义键"
+    "（如变速倍速写 speed，不要写 ratio/rate/times）。\n"
+    "- codec.format: output_format；codec.compress: quality 或 target_size_mb；"
+    "codec.resolution: target_resolution\n"
+    "- timeline.trim: start_time/duration/end_time（时间，如 5s/00:00:05）；"
+    "timeline.speed: speed（倍速数值）\n"
+    "- transform.rotate: direction（90/180/270）；transform.flip: axis（h/v）；"
+    "transform.crop: aspect_ratio（如 16:9 / 9:16 / 1:1）\n"
+    "- overlay.watermark: text（必填）+ position + font_size；"
+    "overlay.image_watermark: position + scale；overlay.subtitle: font_size\n"
+    "- audio_effect.volume: volume；audio_effect.pitch: semitones\n"
+    "- video_enhance.enhance: strength\n"
+    "- combine.merge_audios/mix_audio: output_format\n"
+    "另：步骤引用前序步骤产物时 step 序号 0 起——step0=第 1 步产物、step1=第 2 步产物。"
+)
+
 _PREVIEW_SYSTEM = (
     "你是多媒体处理任务的预检助手。用户将给出已上传文件列表与其处理需求，"
     "你需要判断该需求的关键执行参数是否明确。"
@@ -243,12 +263,15 @@ _PREVIEW_SYSTEM = (
     "- 若缺少执行所必需的关键参数（如压缩要目标质量/大小、加水印要水印文字与位置、"
     "变速要倍速等），输出 decision=clarify，列出最多 3 个最关键的澄清问题。\n"
     "- clarify 的每个 question 需给唯一 key、面向用户的中文问题 question、输入形式 "
-    "input(text 自由文本 / select 下拉) 与 options(select 时的候选项)。\n"
+    "input(text 自由文本 / select 下拉) 与 options(select 时的候选项)。"
+    "若该问题就是某步骤的必填参数，key 尽量用其标准参数键（speed/text/volume/"
+    "semitones/quality/target_size_mb/output_format/target_resolution 等）。\n"
     "- steps 的 params 不要包含 action 字段；action 单列在 step 顶层；"
     "也不要把视频/图片等输入角色写进 params（video/image/audio_index 等一律不认）。\n"
     "- 双输入步骤（overlay.image_watermark、overlay.subtitle、audio_track 的 replace/add_track）"
     "必须在步骤顶层 sources 给恰好 2 个有序引用：**首位是视频、次位是图片/字幕/音频**；"
-    "角色由位置决定，不要写进 params。"
+    "角色由位置决定，不要写进 params。\n"
+    "\n参数键规范：\n" + _PREVIEW_PARAM_GUIDE
 )
 
 # 预检专用工具（结构化：一次 tool_call 表达 plan 或 clarify）
@@ -293,6 +316,30 @@ def _required_param_questions(operation: str, params: dict) -> list[dict]:
             "options": meta["options"],
         })
     return questions
+
+
+def _fill_params_from_history(operation: str, params: dict, history: list[dict]) -> None:
+    """把 clarify_history 中已答的必填参数回填进步骤 params（v1.3.0）。
+
+    自动澄清问题 key 形如 required_<operation>_<pk>（pk 为 operations.yaml 必填键）。
+    当模型下轮 plan 仍把该值写到非标准键（如 ratio 替代 speed）或直接漏填时，
+    这里按 metadata 确定性回填，避免"用户已答、系统仍反复追问同一参数"的澄清死循环。
+    值原样回填即可：builder 内部会自行 float()/split() 处理类型。
+    """
+    answers: dict = {}
+    for h in history or []:
+        if isinstance(h, dict) and h.get("key"):
+            answers[h.get("key")] = h.get("answer")
+    if not answers:
+        return
+    for missing in missing_required_params(operation, params):
+        for pk in missing.split("/"):
+            key = f"required_{operation}_{pk}"
+            val = answers.get(key)
+            if val is None:
+                val = answers.get(pk)
+            if val not in (None, ""):
+                params[pk] = val
 
 
 PREVIEW_TOOL = {
@@ -430,6 +477,10 @@ async def preview_plan(
             operation, op_params, sources = resolve_tool(
                 tool, action, params, allow_step_index=allow_step_index
             )
+            # v1.3.0：先把用户已答的必填参数（auto 澄清 key=required_<op>_<key>）
+            # 确定性回填，再判缺参——防止模型把值写到非标准键（如 speed 写成 ratio）
+            # 导致同一缺参被反复自动澄清（拼接开倍速死循环样本）。
+            _fill_params_from_history(operation, op_params, clarify_history or [])
             # v1.3.0：模型产出的步骤缺必填参数（如文字水印缺 text）→ 不产出坏 plan，
             # 转 clarify 让用户补全（元数据来自 operations.yaml params）。
             if missing_required_params(operation, op_params):
