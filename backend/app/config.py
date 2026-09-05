@@ -63,8 +63,9 @@ class Settings:
     REVERSE_SEGMENT_SECONDS: int = int(os.getenv("REVERSE_SEGMENT_SECONDS", "45"))
 
     # v1.1.3 新增：Agnes 2.5 Flash 免费模型配置
+    # 注：默认域名与 .env / .env.example 保持一致（v1.3 起使用 api.agnes-ai.cn）
     AGNES_API_KEY: str = os.getenv("AGNES_API_KEY", "")
-    AGNES_BASE_URL: str = os.getenv("AGNES_BASE_URL", "https://apihub.agnes-ai.com/v1")
+    AGNES_BASE_URL: str = os.getenv("AGNES_BASE_URL", "https://api.agnes-ai.cn/v1")
 
     # v1.2.0 新增：FFmpeg 参数 YAML 路径 + 图片上传大小限制
     FFMPEG_OPS_YAML: str = os.getenv(
