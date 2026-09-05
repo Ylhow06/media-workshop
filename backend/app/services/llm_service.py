@@ -16,7 +16,9 @@
 """
 
 from dataclasses import dataclass, field
+import json
 import logging
+import time
 
 import httpx
 
@@ -26,6 +28,16 @@ logger = logging.getLogger(__name__)
 
 # 单次请求超时（与原 deepseek/agnes service 一致）
 _REQUEST_TIMEOUT = 30.0
+
+# 日志文本截断长度（LLM 请求/响应可能较长；需全量时开 DEBUG）
+_LOG_TEXT_LIMIT = 1000
+_LOG_TOOLCALL_LIMIT = 2000
+
+
+def _truncate(text: object, limit: int = _LOG_TEXT_LIMIT) -> str:
+    """把可序列化对象转为截断后的日志串（便于记录 LLM 请求/响应，防日志过长）。"""
+    s = text if isinstance(text, str) else json.dumps(text, ensure_ascii=False, default=str)
+    return s if len(s) <= limit else s[:limit] + f"...(truncated {len(s) - limit})"
 
 
 @dataclass
@@ -89,16 +101,34 @@ async def chat_completions(
         payload["tools"] = tools
         payload["tool_choice"] = tool_choice
 
+    start = time.monotonic()
+    logger.debug(
+        "LLM 请求 provider=%s model=%s tool_choice=%s tools=%s messages=%s",
+        spec.provider_id, spec.model_name, tool_choice,
+        [t["function"].get("name") for t in tools] if tools else None,
+        _truncate(json.dumps(payload.get("messages", []), ensure_ascii=False), 4000),
+    )
     async with httpx.AsyncClient(timeout=_REQUEST_TIMEOUT) as client:
-        response = await client.post(
-            url,
-            headers={
-                "Authorization": f"Bearer {spec.api_key}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-        )
-        response.raise_for_status()
+        try:
+            response = await client.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {spec.api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+            response.raise_for_status()
+        except httpx.HTTPStatusError:
+            logger.error(
+                "LLM HTTP 错误 status=%s provider=%s model=%s body=%s",
+                response.status_code, spec.provider_id, spec.model_name,
+                _truncate(response.text or "", 800),
+            )
+            raise
+        except Exception:
+            logger.exception("LLM 调用异常 provider=%s model=%s", spec.provider_id, spec.model_name)
+            raise
         data = response.json()
 
     # 透出 tool_calls / usage / message（不在此做业务解析）
@@ -109,6 +139,14 @@ async def chat_completions(
         result.tool_calls = msg.get("tool_calls", []) or []
         result.message = msg.get("content")
     result.usage = data.get("usage")  # 无 usage 时置 None（上层按免费处理）
+    elapsed_ms = int((time.monotonic() - start) * 1000)
+    logger.info(
+        "LLM 完成 provider=%s model=%s elapsed_ms=%s usage=%s tool_calls=%s message=%s",
+        spec.provider_id, spec.model_name, elapsed_ms,
+        json.dumps(result.usage) if result.usage else None,
+        _truncate(result.tool_calls, _LOG_TOOLCALL_LIMIT),
+        _truncate(result.message or "", 300),
+    )
     if on_usage and result.usage:
         try:
             on_usage(result.usage)

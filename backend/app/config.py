@@ -1,3 +1,4 @@
+import logging
 import os
 from dotenv import load_dotenv
 
@@ -92,6 +93,31 @@ class Settings:
     CREDIT_DOWNGRADE_THRESHOLD: int = int(os.getenv("CREDIT_DOWNGRADE_THRESHOLD", "0"))
     # 新用户所选模型的默认 provider_id（指向 providers.yaml 的默认免费模型）
     DEFAULT_PROVIDER_ID: str = os.getenv("DEFAULT_PROVIDER_ID", "agnes")
+
+    # v1.3.1 新增：应用日志级别（DEBUG/INFO/WARNING/ERROR，默认 INFO）。
+    # 仅作用于 app.* 日志；root 保持 INFO 抑制第三方（httpx/uvicorn 等）噪音。
+    LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
+
+
+_LOG_LEVELS: dict[str, int] = {
+    "DEBUG": logging.DEBUG,
+    "INFO": logging.INFO,
+    "WARNING": logging.WARNING,
+    "ERROR": logging.ERROR,
+}
+
+
+def configure_logging() -> None:
+    """应用日志统一初始化（main.py 与 arq worker 共用）：
+    - root 固定 INFO（避免全局 DEBUG 时第三方日志刷屏）
+    - app.* 包内日志级别 = settings.LOG_LEVEL，用于定位 AI 拆解 / 任务执行链路
+    """
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)-8s %(name)s | %(message)s",
+        force=True,
+    )
+    logging.getLogger("app").setLevel(_LOG_LEVELS.get(settings.LOG_LEVEL, logging.INFO))
 
 
 settings = Settings()

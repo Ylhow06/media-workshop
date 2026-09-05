@@ -289,7 +289,11 @@ def _render_watermark_image(
 
 def _build_add_watermark(input_paths: list[str], output_path: str, params: dict) -> tuple[list[str], list[str]]:
     """文字水印：PIL 渲染 PNG + ffmpeg overlay 叠加。返回 (cmd, [wm_png_path])。"""
-    text = params["text"]
+    text = params.get("text")
+    if not isinstance(text, str) or not text.strip():
+        # 缺 text 属规划类错误（此前直接 params["text"] 抛 KeyError → 被当系统异常）
+        raise ValueError("文字水印缺少文字内容（text），请补充要添加的文字")
+    text = text.strip()
     position = params.get("position", "bottom_right")
     font_size = params.get("font_size", ops_config.globals.watermark.default_font_size)
 

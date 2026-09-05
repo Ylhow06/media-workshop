@@ -60,9 +60,17 @@ def _tool_calls_to_steps(tool_calls: list, filenames: list[str]) -> list[dict]:
         action = params.pop("action", None)
         if action is None:
             raise ValueError(f"通用 tool[{tool_name}] 缺少 action 子操作")
-        operation, op_params, sources = resolve_tool(
-            tool_name, action, params, source_ctx, allow_step_index=allow_step_index
-        )
+        try:
+            operation, op_params, sources = resolve_tool(
+                tool_name, action, params, source_ctx, allow_step_index=allow_step_index
+            )
+        except Exception as e:
+            # 记录失败发生的 tool/action/原始 params，便于复盘模型输出（如 sources 结构错乱）
+            logger.warning(
+                "步骤解析失败 tool=%s action=%s params=%s 错误=%s",
+                tool_name, action, str(params)[:500], e,
+            )
+            raise
         steps.append({"operation": operation, "params": op_params, "sources": sources})
         # 本步已产出（其输出可被后续引用），允许后续 step 引用到本步
         allow_step_index += 1
@@ -136,12 +144,15 @@ async def plan_operation(
 
     if not result.tool_calls:
         text2 = (result.message or "").strip()
+        logger.warning("plan_operation 无有效 tool_calls，回复原文: %s", text2[:300])
         raise ValueError(text2 or UNSUPPORTED_MESSAGE)
 
     steps = _tool_calls_to_steps(result.tool_calls, filenames)
     if not steps:
+        logger.warning("plan_operation 解析后 steps 为空")
         raise ValueError(UNSUPPORTED_MESSAGE)
     logger.info("planner 拆出 %d 步 plan", len(steps))
+    logger.debug("plan steps=%s", json.dumps(steps, ensure_ascii=False)[:2000])
     return steps
 
 
@@ -195,8 +206,10 @@ async def replan_operation(
 
     steps = _tool_calls_to_steps(result.tool_calls, filenames)
     if not steps:
+        logger.warning("replan_operation 解析后 steps 为空")
         raise ValueError(UNSUPPORTED_MESSAGE)
     logger.info("planner replan 产出 %d 步剩余 steps", len(steps))
+    logger.debug("replan steps=%s", json.dumps(steps, ensure_ascii=False)[:2000])
     return steps
 
 
@@ -329,11 +342,14 @@ async def preview_plan(
 
     fn = (result.tool_calls[0] or {}).get("function", {}) or {}
     if fn.get("name") != "preview_response":
+        logger.warning("preview_plan 返回非 preview_response 的 tool_call: %s", fn.get("name"))
         raise ValueError("AI 预检返回异常")
     try:
         args = json.loads(fn.get("arguments") or "{}")
     except (json.JSONDecodeError, TypeError):
+        logger.warning("preview_plan arguments 解析失败: %s", str(fn.get("arguments"))[:300])
         raise ValueError("AI 预检返回解析失败")
+    logger.debug("preview_plan AI 返回=%s", json.dumps(args, ensure_ascii=False)[:2000])
 
     decision = args.get("decision")
     if decision == "plan":
@@ -353,13 +369,18 @@ async def preview_plan(
             steps_out.append({"operation": operation, "params": op_params, "sources": sources})
             allow_step_index += 1
         if not steps_out:
+            logger.warning("preview decision=plan 但 steps 为空")
             raise ValueError(UNSUPPORTED_MESSAGE)
         logger.info("preview 判定可规划：%d 步", len(steps_out))
+        logger.debug("preview steps=%s", json.dumps(steps_out, ensure_ascii=False)[:2000])
         return {"type": "plan", "steps": steps_out}
     if decision == "clarify":
         questions = args.get("questions") or []
         if not questions:
+            logger.warning("preview decision=clarify 但 questions 为空")
             raise ValueError("AI 预检未给出澄清问题")
-        logger.info("preview 判定需澄清：%d 个问题", len(questions))
+        logger.info("preview 判定需澄清: %s", json.dumps(
+            [q.get("key") for q in questions], ensure_ascii=False))
         return {"type": "clarify", "questions": questions}
+    logger.warning("preview_plan decision 非法: %r", decision)
     raise ValueError("AI 预检 decision 非法")

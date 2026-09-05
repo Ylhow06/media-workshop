@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 
 from arq.connections import RedisSettings
 
-from app.config import settings
+from app.config import configure_logging, settings
 from app.database import SessionLocal
 from app.models.task import Task
 from app.models.task_file import TaskFile
@@ -34,10 +34,17 @@ from app.services import credit_service
 from app.services.planner import plan_operation, replan_operation
 from app.services.provider_config import providers_config
 from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg, detect_kind
+from app.services.operation_config import ops_config
 
 logger = logging.getLogger(__name__)
 RESULT_RETENTION_SECONDS = 30 * 60  # 结果文件保留 30 分钟
 MAX_REPLAN_COUNT = 1  # 规划类纠错 replan 限次
+
+# arq worker 独立启动（`arq app.tasks.process_task.WorkerSettings`）不经过 main.py 的
+# configure_logging；此处兜底配置（读取 settings.LOG_LEVEL），保证任务执行 / LLM 调用
+# 日志在 worker 侧可观测。root 已有 handler（如 FastAPI 进程内）时不重复配置。
+if not logging.getLogger().handlers:
+    configure_logging()
 
 
 def _safe_remove(path: str):
@@ -171,6 +178,106 @@ def _resolve_step_inputs(
     return resolved
 
 
+def _load_confirmed_steps(task: Task) -> list | None:
+    """读取 create/reuse 阶段已落库的「预检确认快照」steps（v1.3）。
+
+    process_task 运行前 task.plan 只可能由 create/reuse 提前写入，故非空即确认快照；
+    解析失败返回 None（非错误，调用方回退 AI 拆解）。
+
+    Returns:
+        steps 列表；无确认快照 / 解析失败返回 None
+    """
+    if not task.plan:
+        return None
+    try:
+        plan = json.loads(task.plan)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    steps = plan.get("steps") if isinstance(plan, dict) else None
+    if not isinstance(steps, list) or not steps:
+        return None
+    return steps
+
+
+def _validate_confirmed_steps(
+    steps: list[dict],
+    upload_paths: list[str],
+    upload_kinds: list[str],
+) -> None:
+    """预检确认快照强校验：结构与引用合法性 + role 与真实上传类型一致性（v1.3）。
+
+    在采用快照执行前做可静态判定的预检：
+    - step 结构 / operation 合法性（operations.yaml 白名单）
+    - sources 引用：ref 语法、upN 越界、stepK 前向/自引用
+    - role 与真实类型：upN 引用的 role=image/audio/subtitle 须与上传扩展名 kind 一致
+      （step 引用的最终类型由执行器 detect_kind 兜底；role=main 由 build 期 _validate_inputs 兜底）
+
+    Raises:
+        ValueError: 任一步骤校验失败（调用方清空快照并回退 AI 拆解）
+    """
+    if not steps or not isinstance(steps, list):
+        raise ValueError("预检 plan 为空")
+    for idx, step in enumerate(steps):
+        if not isinstance(step, dict):
+            raise ValueError(f"第 {idx + 1} 步结构非法: {step!r}")
+        operation = step.get("operation")
+        params = step.get("params")
+        if not isinstance(operation, str) or not operation:
+            raise ValueError(f"第 {idx + 1} 步缺少 operation")
+        spec = ops_config.operations.get(operation)
+        if spec is None:
+            raise ValueError(f"第 {idx + 1} 步操作不受支持: {operation}")
+        if not isinstance(params, dict):
+            raise ValueError(f"第 {idx + 1} 步 params 非法: {params!r}")
+        raw_sources = step.get("sources") or []
+        if not isinstance(raw_sources, list):
+            raise ValueError(f"第 {idx + 1} 步 sources 非法: {raw_sources!r}")
+        # 显式 sources 数量对上界（单文件多填即拦，对应 136 类错误）与下界
+        # （显式给了却不足 min，如 merge 只给 1 个）；空 sources 由执行器链式补默认，不在此限。
+        if spec.inputs.max is not None and len(raw_sources) > spec.inputs.max:
+            raise ValueError(
+                f"第 {idx + 1} 步 {operation} 最多 {spec.inputs.max} 个输入，sources 给了 {len(raw_sources)} 个"
+            )
+        if len(raw_sources) and len(raw_sources) < spec.inputs.min:
+            raise ValueError(
+                f"第 {idx + 1} 步 {operation} 至少需 {spec.inputs.min} 个输入，sources 给了 {len(raw_sources)} 个"
+            )
+        for src in raw_sources:
+            if not isinstance(src, dict):
+                raise ValueError(f"第 {idx + 1} 步 sources 元素非法: {src!r}")
+            ref = src.get("ref")
+            role = src.get("role") or "main"
+            if not isinstance(ref, str):
+                raise ValueError(f"第 {idx + 1} 步 source 引用非法: {ref!r}")
+            if ref.startswith("up"):
+                try:
+                    n = int(ref[2:])
+                except ValueError:
+                    raise ValueError(f"第 {idx + 1} 步上传引用非法: {ref}")
+                if n < 0 or n >= len(upload_paths):
+                    raise ValueError(
+                        f"第 {idx + 1} 步上传引用越界: {ref}（共 {len(upload_paths)} 个上传）"
+                    )
+                actual_kind = (
+                    upload_kinds[n]
+                    if n < len(upload_kinds)
+                    else detect_kind(upload_paths[n])
+                )
+                if role != "main" and actual_kind != role:
+                    raise ValueError(
+                        f"第 {idx + 1} 步 source 类型不符：期望 {role}，实际 {actual_kind}: {ref}"
+                    )
+            elif ref.startswith("step"):
+                try:
+                    k = int(ref[4:])
+                except ValueError:
+                    raise ValueError(f"第 {idx + 1} 步前序输出引用非法: {ref}")
+                if k < 0 or k >= idx:
+                    raise ValueError(f"第 {idx + 1} 步前向/越界引用前序输出: {ref}")
+            else:
+                raise ValueError(f"第 {idx + 1} 步未知的 source 引用: {ref}")
+
+
 def _resolve_effective_provider_id(db, task: Task) -> str | None:
     """按 task.user.provider_id 解析生效的 provider_id（去 APIKey，v1.3）。
 
@@ -229,6 +336,8 @@ async def process_media_task(ctx, task_id: str):
         inputs = _get_task_inputs(db, task)
         input_paths = [i["input_path"] for i in inputs]
         filenames = [i["original_filename"] for i in inputs]
+        # 2b. 上传文件 kind 列表（供 sources role 强校验 / 确认快照校验）
+        upload_kinds = [i.get("kind") or detect_kind(i["input_path"]) for i in inputs]
 
         # 3. 解析模型 provider（去 APIKey，不可用降级默认免费）
         provider_id = _resolve_effective_provider_id(db, task)
@@ -255,35 +364,46 @@ async def process_media_task(ctx, task_id: str):
             except Exception as e:
                 logger.warning("task %s 计费失败: %s", task.task_id, e)
 
-        # 5. planner 拆 plan（瞬时失败重试 1 次）
-        steps = None
-        for attempt in range(2):
+        # 5. 获取 plan：优先采用 create 阶段落库的「预检确认快照」（v1.3）。
+        #    无快照或快照校验失败 → 回退 AI 拆解（瞬时失败重试 1 次）
+        steps = _load_confirmed_steps(task)
+        if steps is not None:
             try:
-                steps = await plan_operation(
-                    provider_id, task.task_description, filenames, on_usage=_on_usage
+                _validate_confirmed_steps(steps, input_paths, upload_kinds)
+                logger.info("task %s 采用预检确认快照（%d 步）", task.task_id, len(steps))
+            except ValueError as e:
+                logger.warning(
+                    "task %s 预检确认快照校验失败，回退 AI 拆解: %s", task.task_id, e
                 )
-                break
-            except Exception as e:
-                if attempt == 1:
-                    _fail_task(db, task, f"AI 服务暂时不可用: {e}")
-                    _cleanup_inputs(input_paths, temp_files)
-                    return
-                await asyncio.sleep(1)
+                steps = None
+                task.plan = None
+                db.commit()
+
+        if steps is None:
+            for attempt in range(2):
+                try:
+                    steps = await plan_operation(
+                        provider_id, task.task_description, filenames, on_usage=_on_usage
+                    )
+                    break
+                except Exception as e:
+                    if attempt == 1:
+                        _fail_task(db, task, f"AI 服务暂时不可用: {e}")
+                        _cleanup_inputs(input_paths, temp_files)
+                        return
+                    await asyncio.sleep(1)
 
         if not steps:
             _fail_task(db, task, "AI 无法解析任务，请换个说法重试")
             _cleanup_inputs(input_paths, temp_files)
             return
 
-        # 6. plan 落库 + 兼容单步字段
+        # 6. plan 落库 + 兼容单步字段（确认快照已在 create 阶段落库，此处幂等重写）
         task.plan = json.dumps({"steps": steps}, ensure_ascii=False)
         if len(steps) == 1:
             task.operation_type = steps[0].get("operation")
             task.ai_params = json.dumps(steps[0].get("params", {}), ensure_ascii=False)
         db.commit()
-
-        # 6b. 上传文件 kind 列表（供 sources role 强校验）
-        upload_kinds = [i.get("kind") or detect_kind(i["input_path"]) for i in inputs]
 
         # 7. 执行器循环：pending 队列执行；每步按 sources 解析输入；失败分类纠错（replan）
         pending = list(steps)
@@ -314,6 +434,11 @@ async def process_media_task(ctx, task_id: str):
 
             # 6a. 解析本步 sources → 实际输入路径（role 强校验在 _resolve_step_inputs）
             step_sources = step.get("sources") or []
+            logger.debug(
+                "task %s 执行第 %d/%d 步 operation=%s params=%s sources=%s",
+                task.task_id, done + 1, total_steps, operation, params,
+                json.dumps(step_sources, ensure_ascii=False),
+            )
             try:
                 step_inputs = _resolve_step_inputs(
                     step_sources, input_paths, upload_kinds,
@@ -365,8 +490,15 @@ async def process_media_task(ctx, task_id: str):
                     operation, params,
                 )
                 temp_files.extend(step_temp)
-            except ValueError as e:
-                # 规划类错误（参数非法/操作不适用/输入校验失败）→ replan
+            except (ValueError, KeyError, TypeError) as e:
+                # 规划类错误 → replan。KeyError/TypeError 多为 builder 缺必填参数
+                # （如文字水印缺 text，原为直接索引 params["text"]），归类为规划错误
+                # 而非"系统异常"，交由 replan 自愈或给出可读失败信息。
+                if not isinstance(e, ValueError):
+                    logger.warning(
+                        "task %s 第 %d 步 build 参数异常 op=%s params=%s: %r",
+                        task.task_id, step_idx + 1, operation, params, e,
+                    )
                 if replan_count >= MAX_REPLAN_COUNT:
                     _fail_task(db, task, f"任务规划无法继续: {e}")
                     _cleanup_inputs(input_paths, temp_files)
@@ -443,6 +575,7 @@ async def process_media_task(ctx, task_id: str):
 
     except Exception as e:
         # 兜底异常处理：标记失败 + 清理所有输入和临时/中间文件
+        logger.exception("task %s 处理异常（已标记失败）: %s", task_id, e)
         try:
             task = db.query(Task).filter_by(task_id=task_id).first()
             if task:

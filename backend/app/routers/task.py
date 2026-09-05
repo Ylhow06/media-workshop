@@ -118,6 +118,16 @@ def _get_plan_total_steps(task: Task) -> int | None:
         return None
 
 
+def _store_preview_plan(task: Task, preview_plan: list | None) -> None:
+    if not preview_plan or not isinstance(preview_plan, list) or not preview_plan:
+        return
+    task.plan = json.dumps({"steps": preview_plan}, ensure_ascii=False)
+    if len(preview_plan) == 1:
+        step0 = preview_plan[0] if isinstance(preview_plan[0], dict) else {}
+        task.operation_type = step0.get("operation")
+        task.ai_params = json.dumps(step0.get("params", {}), ensure_ascii=False)
+
+
 def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
     """读取 task_files 记录（多文件任务）；单文件任务返回 [主文件]。"""
     stmt = select(TaskFile).where(TaskFile.task_id == task.task_id).order_by(TaskFile.seq)
@@ -239,6 +249,8 @@ async def create_task(
         task_description=req.description,
         status="pending",
     )
+    # v1.3.1：预检确认快照提前落库（process_task 据此跳过二次 AI 拆解）
+    _store_preview_plan(task, req.preview_plan)
     db.add(task)
     db.commit()
     db.refresh(task)
@@ -408,6 +420,8 @@ async def reuse_task(
         task_description=req.description,
         status="pending",
     )
+    # v1.3.1：reuse 同步支持预检确认快照（落库语义同 create_task）
+    _store_preview_plan(new_task, req.preview_plan)
     db.add(new_task)
     db.commit()
     db.refresh(new_task)

@@ -8,13 +8,13 @@ from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 from uvicorn.logging import AccessFormatter, DefaultFormatter
 
-from app.config import settings
+from app.config import configure_logging, settings
 from app.database import init_db
 from app.routers import auth, upload, task, download, user, agreement, credit
 from app.seed_data import AGREEMENT_SEEDS
 from app.tasks import init_arq_pool, close_arq_pool
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)-8s %(name)s | %(message)s")
+configure_logging()   # 日志级别由 settings.LOG_LEVEL（.env）控制，app.* 内部默认 INFO
 
 
 class _HealthCheckLogFilter(logging.Filter):
