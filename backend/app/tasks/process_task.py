@@ -34,7 +34,7 @@ from app.services import credit_service
 from app.services.planner import plan_operation, replan_operation
 from app.services.provider_config import providers_config
 from app.services.ffmpeg_service import build_ffmpeg_command, run_ffmpeg, detect_kind
-from app.services.operation_config import ops_config
+from app.services.operation_config import ops_config, missing_required_params
 
 logger = logging.getLogger(__name__)
 RESULT_RETENTION_SECONDS = 30 * 60  # 结果文件保留 30 分钟
@@ -229,6 +229,13 @@ def _validate_confirmed_steps(
             raise ValueError(f"第 {idx + 1} 步操作不受支持: {operation}")
         if not isinstance(params, dict):
             raise ValueError(f"第 {idx + 1} 步 params 非法: {params!r}")
+        # v1.3.0：必填参数缺失（如 add_watermark 缺 text）→ 校验失败回退 AI 拆解，
+        # 避免把缺参快照执行到一半才在 builder 报错（对应"系统异常: 'text'"案例）。
+        missing = missing_required_params(operation, params)
+        if missing:
+            raise ValueError(
+                f"第 {idx + 1} 步 {operation} 缺少必要参数: {', '.join(missing)}"
+            )
         raw_sources = step.get("sources") or []
         if not isinstance(raw_sources, list):
             raise ValueError(f"第 {idx + 1} 步 sources 非法: {raw_sources!r}")
@@ -485,20 +492,23 @@ async def process_media_task(ctx, task_id: str):
                     os.makedirs(workdir, exist_ok=True)
                     out_dir = workdir
                     out_name = f"step{step_idx + 1}"
-                commands, output_path, step_temp = await build_ffmpeg_command(
-                    step_inputs, out_dir, out_name,
-                    operation, params,
-                )
-                temp_files.extend(step_temp)
-            except (ValueError, KeyError, TypeError) as e:
-                # 规划类错误 → replan。KeyError/TypeError 多为 builder 缺必填参数
-                # （如文字水印缺 text，原为直接索引 params["text"]），归类为规划错误
-                # 而非"系统异常"，交由 replan 自愈或给出可读失败信息。
-                if not isinstance(e, ValueError):
+                try:
+                    commands, output_path, step_temp = await build_ffmpeg_command(
+                        step_inputs, out_dir, out_name,
+                        operation, params,
+                    )
+                except (KeyError, TypeError) as e:
+                    # KeyError/TypeError 多为 builder 缺必填参数（如文字水印缺 text，
+                    # 原为直接索引 params["text"]）→ 记录后转规划类错误走 replan，
+                    # 而非冒泡成"系统异常"。
                     logger.warning(
                         "task %s 第 %d 步 build 参数异常 op=%s params=%s: %r",
                         task.task_id, step_idx + 1, operation, params, e,
                     )
+                    raise ValueError(f"{operation} 缺少必要参数或参数类型非法: {e}") from e
+                temp_files.extend(step_temp)
+            except ValueError as e:
+                # 规划类错误（参数非法/操作不适用/输入校验失败/缺必填参数）→ replan
                 if replan_count >= MAX_REPLAN_COUNT:
                     _fail_task(db, task, f"任务规划无法继续: {e}")
                     _cleanup_inputs(input_paths, temp_files)

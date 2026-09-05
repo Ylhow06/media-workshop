@@ -250,3 +250,22 @@ class TestValidateConfirmedSteps:
                   "sources": [{"role": "main", "ref": "up0"}]}],
                 paths, kinds,
             )
+
+    def test_missing_required_param_rejected(self):
+        """add_watermark 缺 text → 确认快照校验拦截（v1.3.0，对应 0917 案例）"""
+        paths, kinds = ["/uploads/a.mp4"], ["video"]
+        with pytest.raises(ValueError, match="缺少必要参数"):
+            _validate_confirmed_steps(
+                [{"operation": "add_watermark", "params": {"position": "bottom_right"},
+                  "sources": [{"role": "main", "ref": "up0"}]}],
+                paths, kinds,
+            )
+
+    def test_required_param_present_ok(self):
+        """参数完整时校验通过（不误伤正常文字水印）"""
+        paths, kinds = ["/uploads/a.mp4"], ["video"]
+        _validate_confirmed_steps(
+            [{"operation": "add_watermark", "params": {"text": "LOGO", "position": "top_left"},
+              "sources": [{"role": "main", "ref": "up0"}]}],
+            paths, kinds,
+        )

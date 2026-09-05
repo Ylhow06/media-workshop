@@ -94,7 +94,7 @@ class Settings:
     # 新用户所选模型的默认 provider_id（指向 providers.yaml 的默认免费模型）
     DEFAULT_PROVIDER_ID: str = os.getenv("DEFAULT_PROVIDER_ID", "agnes")
 
-    # v1.3.1 新增：应用日志级别（DEBUG/INFO/WARNING/ERROR，默认 INFO）。
+    # v1.3.0 新增：应用日志级别（DEBUG/INFO/WARNING/ERROR，默认 INFO）。
     # 仅作用于 app.* 日志；root 保持 INFO 抑制第三方（httpx/uvicorn 等）噪音。
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
 

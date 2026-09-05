@@ -13,8 +13,10 @@
 
 import json
 import logging
+from typing import cast
 
 from app.services.llm_service import chat_completions
+from app.services.operation_config import missing_required_params
 from app.services.prompts import SYSTEM_PROMPT, TOOLS, UNSUPPORTED_MESSAGE
 from app.services.tool_mapping import resolve as resolve_tool
 
@@ -58,8 +60,9 @@ def _tool_calls_to_steps(tool_calls: list, filenames: list[str]) -> list[dict]:
         if not isinstance(params, dict):
             params = {}
         action = params.pop("action", None)
-        if action is None:
+        if not isinstance(action, str) or not action:
             raise ValueError(f"通用 tool[{tool_name}] 缺少 action 子操作")
+        action = cast(str, action)
         try:
             operation, op_params, sources = resolve_tool(
                 tool_name, action, params, source_ctx, allow_step_index=allow_step_index
@@ -234,15 +237,63 @@ _PREVIEW_SYSTEM = (
     "请基于这些真实文件名/类型判断，不要追问'要处理哪个文件''文件是什么格式'等"
     "本可从文件列表得知的问题。\n"
     "- 若所有关键参数都已明确，输出 decision=plan，并给出按顺序执行的 steps"
-    "（每步 tool+action+params，可带 sources 引用 upN/stepK）。单步即可完成则只给 1 步。\n"
+    "（每步 tool+action+params；sources 放在步骤顶层，用有序 ref 引用 upN/stepK）。"
+    "单步即可完成则只给 1 步。\n"
     "- 若缺少执行所必需的关键参数（如压缩要目标质量/大小、加水印要水印文字与位置、"
     "变速要倍速等），输出 decision=clarify，列出最多 3 个最关键的澄清问题。\n"
     "- clarify 的每个 question 需给唯一 key、面向用户的中文问题 question、输入形式 "
     "input(text 自由文本 / select 下拉) 与 options(select 时的候选项)。\n"
-    "- steps 的 params 不要包含 action 字段；action 单列在 step 顶层。"
+    "- steps 的 params 不要包含 action 字段；action 单列在 step 顶层；"
+    "也不要把视频/图片等输入角色写进 params（video/image/audio_index 等一律不认）。\n"
+    "- 双输入步骤（overlay.image_watermark、overlay.subtitle、audio_track 的 replace/add_track）"
+    "必须在步骤顶层 sources 给恰好 2 个有序引用：**首位是视频、次位是图片/字幕/音频**；"
+    "角色由位置决定，不要写进 params。"
 )
 
 # 预检专用工具（结构化：一次 tool_call 表达 plan 或 clarify）
+# ═════════════ 缺必填参数自动澄清（v1.3.0）═════════════════════════════════
+# operations.yaml 声明每个 operation 的 required/any_of 后，模型产出的 plan 若漏关键
+# 参数（如文字水印漏 text），preview 不再产出"坏 plan"交给用户确认，而是转成结构化
+# 澄清问题让用户补全（数据源自 operations.yaml params 元数据，不靠模型自问自答）。
+_OPERATION_LABELS: dict[str, str] = {
+    "convert_format": "转码/转格式", "compress": "压缩", "trim": "裁剪",
+    "adjust_resolution": "调整分辨率", "add_watermark": "添加文字水印",
+    "change_speed": "变速", "adjust_volume": "音量调节",
+    "pitch_shift": "音高调节", "crop": "画面裁剪",
+}
+_PARAM_LABELS: dict[str, str] = {
+    "output_format": "目标格式", "target_resolution": "目标分辨率",
+    "text": "水印文字内容", "speed": "倍速", "volume": "音量倍率",
+    "semitones": "变调半音数", "aspect_ratio": "目标宽高比",
+    "quality": "压缩质量", "target_size_mb": "目标大小(MB)",
+    "start_time": "开始时间", "duration": "持续时长", "end_time": "保留末尾时长",
+}
+_PARAM_OPTIONS: dict[str, dict] = {
+    "output_format": {"input": "select",
+                      "options": ["mp3", "mp4", "avi", "mov", "wav", "aac", "flac", "mkv", "ogg"]},
+    "target_resolution": {"input": "select", "options": ["480p", "720p", "1080p", "4k"]},
+    "quality": {"input": "select", "options": ["low", "medium", "high"]},
+}
+
+
+def _required_param_questions(operation: str, params: dict) -> list[dict]:
+    """把 operation 缺失的必填参数转成 preview 澄清问题（最多 3 个）。"""
+    missing = missing_required_params(operation, params)
+    questions: list[dict] = []
+    for key in missing[:3]:
+        single = key.split("/")[0]      # any_of 组形如 "quality/target_size_mb"，取首键作标签
+        label = _PARAM_LABELS.get(single, single)
+        meta = _PARAM_OPTIONS.get(single, {"input": "text", "options": None})
+        op_cn = _OPERATION_LABELS.get(operation, operation)
+        questions.append({
+            "key": f"required_{operation}_{single}",
+            "question": f"“{op_cn}”还缺少必要参数：{label}，请补充。",
+            "input": meta["input"],
+            "options": meta["options"],
+        })
+    return questions
+
+
 PREVIEW_TOOL = {
     "type": "function",
     "function": {
@@ -266,10 +317,18 @@ PREVIEW_TOOL = {
                                 "audio_effect", "video_enhance", "combine", "audio_track"]},
                             "action": {"type": "string"},
                             "params": {"type": "object"},
+                            "sources": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "(可选)输入引用，ref 顺序即该步处理输入顺序。"
+                                               "双输入操作（image_watermark/subtitle/audio_track 的 "
+                                               "replace|add_track）须给恰好 2 个有序引用：首位视频、"
+                                               "次位图片/字幕/音频。单文件操作可省略。ref: upN/stepK。",
+                            },
                         },
                         "required": ["tool", "action"],
                     },
-                    "description": "[decision=plan] 按顺序的步骤",
+                    "description": "[decision=plan] 按顺序的步骤（sources 放本步骤顶层，与 params 平级）",
                 },
                 "questions": {
                     "type": "array",
@@ -361,11 +420,24 @@ async def preview_plan(
             params = step.get("params") or {}
             if not isinstance(params, dict):
                 params = {}
+            # 兼容模型把 sources 放步骤顶层（PREVIEW_TOOL schema 顶层已声明 sources）：
+            # params 未给 sources 时把 step.sources 并入，统一走 resolve 的引用解析。
+            if "sources" not in params and isinstance(step.get("sources"), list):
+                params["sources"] = step["sources"]
             # preview 无上传文件上下文：不传 source_ctx，upN 仅做语法/role 校验，
             # 越界强校验在执行侧（process_task 带真实 filenames）做。
             operation, op_params, sources = resolve_tool(
                 tool, action, params, allow_step_index=allow_step_index
             )
+            # v1.3.0：模型产出的步骤缺必填参数（如文字水印缺 text）→ 不产出坏 plan，
+            # 转 clarify 让用户补全（元数据来自 operations.yaml params）。
+            if missing_required_params(operation, op_params):
+                questions = _required_param_questions(operation, op_params)
+                logger.info(
+                    "preview 步骤 %s 缺必填参数，转澄清: %s",
+                    operation, json.dumps(questions, ensure_ascii=False),
+                )
+                return {"type": "clarify", "questions": questions}
             steps_out.append({"operation": operation, "params": op_params, "sources": sources})
             allow_step_index += 1
         if not steps_out:

@@ -249,7 +249,7 @@ async def create_task(
         task_description=req.description,
         status="pending",
     )
-    # v1.3.1：预检确认快照提前落库（process_task 据此跳过二次 AI 拆解）
+    # v1.3.0：预检确认快照提前落库（process_task 据此跳过二次 AI 拆解）
     _store_preview_plan(task, req.preview_plan)
     db.add(task)
     db.commit()
@@ -420,7 +420,7 @@ async def reuse_task(
         task_description=req.description,
         status="pending",
     )
-    # v1.3.1：reuse 同步支持预检确认快照（落库语义同 create_task）
+    # v1.3.0：reuse 同步支持预检确认快照（落库语义同 create_task）
     _store_preview_plan(new_task, req.preview_plan)
     db.add(new_task)
     db.commit()

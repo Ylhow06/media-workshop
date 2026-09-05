@@ -161,3 +161,66 @@ async def test_plan_operation_no_correction_when_unsupported():
         with pytest.raises(ValueError):
             await plan_operation("agnes", "把这些转成 gif", ["a.mp4"])
     assert mc.call_count == 1
+
+
+# ─── 缺必填参数自动澄清（v1.3.0：operations.yaml 元数据拦截） ───
+
+
+@pytest.mark.asyncio
+async def test_preview_plan_missing_required_param_turns_clarify():
+    """decision=plan 但文字水印缺 text → 不产出坏 plan，自动转 clarify 追问。"""
+    from app.services.planner import preview_plan
+    mock_cc = AsyncMock(return_value=_mock_result(_tool_call("preview_response", {
+        "decision": "plan",
+        "steps": [
+            {"tool": "overlay", "action": "watermark",
+             "params": {"position": "bottom_right"}},
+        ],
+    })))
+    with patch("app.services.planner.chat_completions", mock_cc):
+        result = await preview_plan("agnes", "给视频加个文字水印")
+    assert result["type"] == "clarify"
+    q = result["questions"][0]
+    assert q["key"] == "required_add_watermark_text"
+    assert q["question"] and "文字水印" in q["question"]
+    assert q["input"] == "text"
+
+
+@pytest.mark.asyncio
+async def test_preview_plan_params_complete_keeps_plan():
+    """步骤参数完整时不触发自动澄清，仍返回 plan。"""
+    from app.services.planner import preview_plan
+    mock_cc = AsyncMock(return_value=_mock_result(_tool_call("preview_response", {
+        "decision": "plan",
+        "steps": [
+            {"tool": "overlay", "action": "watermark",
+             "params": {"text": "LOGO", "position": "bottom_right"}},
+        ],
+    })))
+    with patch("app.services.planner.chat_completions", mock_cc):
+        result = await preview_plan("agnes", "给视频加个文字水印")
+    assert result["type"] == "plan"
+    assert result["steps"][0]["operation"] == "add_watermark"
+
+
+@pytest.mark.asyncio
+async def test_preview_plan_top_level_sources_merged():
+    """模型把 sources 放步骤顶层（与 params 平级）→ 合并后正常 resolve（修复 422 缺 sources）。"""
+    from app.services.planner import preview_plan
+    mock_cc = AsyncMock(return_value=_mock_result(_tool_call("preview_response", {
+        "decision": "plan",
+        "steps": [
+            {"tool": "overlay", "action": "image_watermark",
+             "params": {"video": "up0", "image": "up1", "position": "center"},
+             "sources": ["up0", "up1"]},
+        ],
+    })))
+    with patch("app.services.planner.chat_completions", mock_cc):
+        result = await preview_plan("agnes", "用上传图片给视频加水印")
+    assert result["type"] == "plan"
+    step = result["steps"][0]
+    assert step["operation"] == "add_image_watermark"
+    # params 里的角色键（video/image）不在白名单，被丢弃；位置语义由 sources 承担
+    assert set(step["params"]) == {"position"}
+    assert [s["ref"] for s in step["sources"]] == ["up0", "up1"]
+    assert [s["role"] for s in step["sources"]] == ["video", "image"]

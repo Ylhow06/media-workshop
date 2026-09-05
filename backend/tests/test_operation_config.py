@@ -234,3 +234,51 @@ class TestIntegration:
 
         # 读取模板
         assert "{n}" in ops_config.globals.filters.concat_video
+
+
+# ── 必填参数元数据（v1.3.0） ─────────────────────────────────────────
+
+
+class TestRequiredParamsMetadata:
+    """operations.yaml params（required/any_of）加载与校验"""
+
+    def test_metadata_loaded(self):
+        from app.services.operation_config import ops_config
+        assert ops_config.operations["add_watermark"].params.required == ["text"]
+        assert ops_config.operations["compress"].params.any_of == [["quality", "target_size_mb"]]
+        assert ops_config.operations["merge_videos"].params.required == []
+        assert ops_config.operations["change_speed"].params.required == ["speed"]
+
+    def test_missing_required_params_listed(self):
+        from app.services.operation_config import missing_required_params
+        assert missing_required_params("add_watermark", {}) == ["text"]
+        assert missing_required_params("add_watermark", {"text": "   "}) == ["text"]  # 空串视为缺
+        assert missing_required_params("add_watermark", {"text": "LOGO"}) == []
+        assert missing_required_params("compress", {"quality": "low"}) == []
+        assert missing_required_params("compress", {}) == ["quality/target_size_mb"]
+
+    def test_check_required_params_raises(self):
+        from app.services.operation_config import check_required_params
+        with pytest.raises(ValueError, match="缺少必要参数"):
+            check_required_params("add_watermark", {})
+        check_required_params("merge_videos", {})   # 无必填声明则通过
+
+    def test_unknown_operation_raises(self):
+        from app.services.operation_config import missing_required_params
+        with pytest.raises(ValueError, match="未知操作"):
+            missing_required_params("nope_operation", {})
+
+    def test_empty_any_of_group_invalid(self, valid_yaml_content):
+        """any_of 含空组 → YAML 校验失败（拒绝启动）"""
+        data = yaml.safe_load(valid_yaml_content)
+        data["operations"]["compress"]["params"] = {"any_of": [[]]}
+        with tempfile.NamedTemporaryFile(suffix=".yaml", delete=False, mode="w",
+                                         encoding="utf-8") as f:
+            f.write(yaml.dump(data, allow_unicode=True))
+            tmp_path = f.name
+        try:
+            from app.services.operation_config import load_operations_config
+            with pytest.raises(RuntimeError, match="配置非法|启动中止"):
+                load_operations_config(tmp_path)
+        finally:
+            os.unlink(tmp_path)

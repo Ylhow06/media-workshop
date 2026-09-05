@@ -31,7 +31,7 @@ class TaskReuseCreate(BaseModel):
     """继续处理：复用旧任务结果文件创建新任务（v1.2.4 新增）"""
     description: str
     file_ids: list[str] | None = None   # 可选：继续处理后新增上传的文件
-    preview_plan: list[dict] | None = None   # v1.3.1：预检确认快照，语义同 TaskCreate
+    preview_plan: list[dict] | None = None   # v1.3.0：预检确认快照，语义同 TaskCreate
 
 
 class TaskDetailResponse(BaseModel):
@@ -107,7 +107,7 @@ class PreviewStep(BaseModel):
     """预检返回的可规划步骤（底层 operation，含 sources 供确认后回传）"""
     operation: str
     params: dict = {}
-    sources: list[dict] | None = None   # v1.3.1：规范化 [{role, ref}]，顺序即输入顺序
+    sources: list[dict] | None = None   # v1.3.0：规范化 [{role, ref}]，顺序即输入顺序
 
 
 class TaskPreviewPlan(BaseModel):

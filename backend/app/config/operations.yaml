@@ -84,18 +84,25 @@ operations:
     output_ext: { rule: "param", param: "output_format", default: "mp4" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      required: ["output_format"]
 
   trim:
     inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
     output_ext: { rule: "input" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      # 至少给出其一：开始时间 / 持续时长 / 保留末尾时长
+      any_of: [["start_time", "duration", "end_time"]]
 
   adjust_resolution:
     inputs: { min: 1, max: 1, kinds: ["video"] }
     output_ext: { rule: "fixed", value: "mp4" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      required: ["target_resolution"]
 
   extract_audio:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -108,12 +115,16 @@ operations:
     output_ext: { rule: "fixed", value: "mp4" }
     needs_ffprobe: false
     needs_pil: true
+    params:
+      required: ["text"]
 
   change_speed:
     inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
     output_ext: { rule: "video_or_input" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      required: ["speed"]
 
   rotate:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -126,18 +137,25 @@ operations:
     output_ext: { rule: "input" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      required: ["volume"]
 
   compress:
     inputs: { min: 1, max: 1, kinds: ["video"] }
     output_ext: { rule: "fixed", value: "mp4" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      # 质量 与 目标大小 二选一
+      any_of: [["quality", "target_size_mb"]]
 
   crop:
     inputs: { min: 1, max: 1, kinds: ["video"] }
     output_ext: { rule: "fixed", value: "mp4" }
     needs_ffprobe: true
     needs_pil: false
+    params:
+      required: ["aspect_ratio"]
 
   reverse:
     inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
@@ -225,6 +243,8 @@ operations:
     output_ext: { rule: "input" }
     needs_ffprobe: true
     needs_pil: false
+    params:
+      required: ["semitones"]
 
   # ── v1.2.3：新增操作（1 种）──────────────────────────────────
 

@@ -68,12 +68,29 @@ class OutputExtSpec(BaseModel):
         return self
 
 
+class ParamRequirement(BaseModel):
+    """必填参数声明（v1.3.0 新增）：
+    - required: 键必须存在且非空（空串视为缺失）
+    - any_of:   每组至少提供其中一项（如 compress 的 quality | target_size_mb）
+    """
+    required: list[str] = Field(default_factory=list)
+    any_of: list[list[str]] = Field(default_factory=list)
+
+    @field_validator("any_of")
+    @classmethod
+    def _any_of_groups_nonempty(cls, v: list[list[str]]) -> list[list[str]]:
+        if any(not group for group in v):
+            raise ValueError("params.any_of 不允许空组")
+        return v
+
+
 class OperationSpec(BaseModel):
     """单操作元数据"""
     inputs: InputSpec
     output_ext: OutputExtSpec
     needs_ffprobe: bool = False
     needs_pil: bool = False
+    params: ParamRequirement = Field(default_factory=ParamRequirement)
 
 
 class WatermarkSpec(BaseModel):
@@ -186,6 +203,55 @@ def load_operations_config(path: str | None = None) -> OperationsConfig:
         raise RuntimeError(
             f"operations.yaml 配置非法，启动中止。\n{first_err}"
         ) from e
+
+
+# ═══════════════════════ 必填参数校验 ══════════════════════════════
+
+
+def _has_param_value(params: dict, key: str) -> bool:
+    """参数是否有值（None 与空串视为缺失）。"""
+    v = params.get(key)
+    if v is None:
+        return False
+    if isinstance(v, str) and not v.strip():
+        return False
+    return True
+
+
+def missing_required_params(operation: str, params: dict) -> list[str]:
+    """按 operations.yaml 的 params 元数据返回缺失的必填参数（v1.3.0）。
+
+    - required 键缺失 → 项为缺失键名；
+    - any_of 组全缺 → 项为该组键名以 "/" 连接（如 "quality/target_size_mb"）。
+
+    Args:
+        operation: 底层 operation 名
+        params: resolve 后的 operation params（已按白名单过滤）
+
+    Returns:
+        缺失描述列表；无缺失返回 []
+    """
+    spec = ops_config.operations.get(operation)
+    if spec is None:
+        raise ValueError(f"未知操作: {operation}")
+    req = spec.params
+    missing: list[str] = []
+    for key in req.required:
+        if not _has_param_value(params, key):
+            missing.append(key)
+    for group in req.any_of:
+        if not any(_has_param_value(params, k) for k in group):
+            missing.append("/".join(group))
+    return missing
+
+
+def check_required_params(operation: str, params: dict) -> None:
+    """必填参数强校验：缺失抛 ValueError（规划/执行前统一入口）。"""
+    missing = missing_required_params(operation, params or {})
+    if missing:
+        raise ValueError(
+            f"{operation} 缺少必要参数: {', '.join(missing)}（请补充后再执行）"
+        )
 
 
 # ═══════════════════════ 模块级缓存 ══════════════════════════════
