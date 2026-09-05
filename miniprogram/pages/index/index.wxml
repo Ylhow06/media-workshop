@@ -200,7 +200,7 @@
       <scroll-view class="plan-body" scroll-y>
         <view class="plan-step" wx:for="{{planSteps}}" wx:key="index">
           <text class="plan-step-no">{{index + 1}}.</text>
-          <text class="plan-step-op">{{item.operation}}</text>
+          <text class="plan-step-desc">{{item.describe || item.operation}}</text>
         </view>
       </scroll-view>
       <button class="plan-confirm" bindtap="onConfirmPlan">确认处理</button>

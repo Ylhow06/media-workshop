@@ -18,6 +18,7 @@ from typing import cast
 from app.services.llm_service import chat_completions
 from app.services.operation_config import missing_required_params
 from app.services.prompts import SYSTEM_PROMPT, TOOLS, UNSUPPORTED_MESSAGE
+from app.services.step_describe import describe_step
 from app.services.tool_mapping import resolve as resolve_tool
 
 logger = logging.getLogger(__name__)
@@ -438,7 +439,13 @@ async def preview_plan(
                     operation, json.dumps(questions, ensure_ascii=False),
                 )
                 return {"type": "clarify", "questions": questions}
-            steps_out.append({"operation": operation, "params": op_params, "sources": sources})
+            # C(v1.3.0)：为展示生成自然语言描述，前端确认弹窗不再只显示 operation 名
+            steps_out.append({
+                "operation": operation,
+                "params": op_params,
+                "sources": sources,
+                "describe": describe_step({"operation": operation}),
+            })
             allow_step_index += 1
         if not steps_out:
             logger.warning("preview decision=plan 但 steps 为空")

@@ -665,9 +665,11 @@
   width: 48rpx;
 }
 
-.plan-step-op {
+.plan-step-desc {
   font-size: 28rpx;
   color: var(--text-color);
+  line-height: 1.45;
+  word-break: break-all;
 }
 
 .plan-confirm {

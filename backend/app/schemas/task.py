@@ -108,6 +108,7 @@ class PreviewStep(BaseModel):
     operation: str
     params: dict = {}
     sources: list[dict] | None = None   # v1.3.0：规范化 [{role, ref}]，顺序即输入顺序
+    describe: str | None = None         # v1.3.0(C)：自然语言步骤描述（前端展示用）
 
 
 class TaskPreviewPlan(BaseModel):

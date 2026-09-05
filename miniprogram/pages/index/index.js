@@ -388,12 +388,18 @@ Page({
       }
 
       // plan 确认：用已上传的 file_ids 直接建任务（不再重复上传）；
-      // v1.3：把确认的预览 plan（含 sources）随创建回传，后端据此直采执行（不再二次 AI 拆解）
+      // v1.3：把确认的预览 plan（含 sources）随创建回传，后端据此直采执行（不再二次 AI 拆解）。
+      // 只回传执行必需字段，剥离仅展示用的 describe，避免其落入 task.plan。
+      const planForExec = (this.data.planSteps || []).map((s) => ({
+        operation: s.operation,
+        params: s.params || {},
+        sources: s.sources || [],
+      }));
       const taskRes = await app.request('/api/tasks', 'POST', {
         file_ids: uploadedIds,
         description: this.data.description,
         original_filename: this.data.files[0].name,
-        preview_plan: this.data.planSteps,
+        preview_plan: planForExec,
       });
       taskCreated = true;
       uploadedIds = [];                 // 已归属任务，不再清理
