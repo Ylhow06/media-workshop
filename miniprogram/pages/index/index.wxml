@@ -122,17 +122,17 @@
   <!-- 特性卡片 -->
   <view class="feature-cards">
     <view class="feature-item hover-scale">
-      <text class="feature-icon">🤖</text>
+      <image class="feature-icon-img" src="/images/feature-ai.png" mode="aspectFit"/>
       <text class="feature-title">自然语言驱动</text>
       <text class="feature-desc">用日常语言描述需求，AI自动理解并处理</text>
     </view>
     <view class="feature-item hover-scale">
-      <text class="feature-icon">🔄</text>
+      <image class="feature-icon-img" src="/images/feature-format.png" mode="aspectFit"/>
       <text class="feature-title">支持多种格式</text>
       <text class="feature-desc">视频、音频、图片多格式，自由转换与组合</text>
     </view>
     <view class="feature-item hover-scale">
-      <text class="feature-icon">🔒</text>
+      <image class="feature-icon-img" src="/images/feature-secure.png" mode="aspectFit"/>
       <text class="feature-title">安全可靠</text>
       <text class="feature-desc">文件处理后自动清理，保护隐私</text>
     </view>

@@ -2,6 +2,8 @@
 
 /* ── 用户信息卡片 ── */
 .user-card {
+  position: relative;
+  overflow: hidden;
   display: flex;
   align-items: center;
   padding: 40rpx 30rpx;
@@ -9,6 +11,33 @@
   margin: 20rpx;
   border-radius: var(--radius-lg);
   box-shadow: 0 4rpx 16rpx rgba(22, 119, 255, 0.25);
+}
+
+/* v1.4：头部背景插画 + 蓝色蒙层，保证白色文字可读 */
+.user-card-bg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+}
+
+.user-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(120deg, rgba(9, 88, 217, 0.72) 0%, rgba(22, 119, 255, 0.42) 55%, rgba(0, 160, 200, 0.32) 100%);
+  z-index: 1;
+}
+
+.user-card > .avatar-wrapper,
+.user-card > .user-text {
+  position: relative;
+  z-index: 2;
 }
 
 .avatar {
@@ -350,6 +379,12 @@
   display: flex;
   flex-direction: column;
   align-items: center;
+}
+
+.about-logo {
+  width: 128rpx;
+  height: 128rpx;
+  margin-bottom: 20rpx;
 }
 
 .about-title {

@@ -2,6 +2,7 @@
 <view class="container">
   <!-- 用户信息 — 未登录可点击登录，已登录可编辑头像昵称 -->
   <view class="user-card" bindtap="{{isLoggedIn ? '' : 'login'}}">
+    <image class="user-card-bg" src="/images/header-bg.jpg" mode="aspectFill"/>
     <!-- 头像：始终用相同 image 展示；已登录时叠加透明按钮实现 chooseAvatar -->
     <view class="avatar-wrapper">
       <image class="avatar" src="{{avatarUrl || '/images/default-avatar.png'}}" mode="aspectFill"/>
@@ -111,6 +112,7 @@
   <!-- 关于我们弹窗 -->
   <view class="about-overlay" wx:if="{{showAbout}}" bindtap="closeAbout">
     <view class="about-modal" catchtap="">
+      <image class="about-logo" src="/images/app-logo.png" mode="aspectFit"/>
       <view class="about-title">关于我们</view>
       <view class="about-content">
         <text>言影智剪 - AI音视频处理工具</text>

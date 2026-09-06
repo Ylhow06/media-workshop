@@ -8,7 +8,7 @@
 .upload-area {
   border: 3rpx dashed var(--primary-color);
   border-radius: var(--radius-lg);
-  padding: 80rpx 40rpx;
+  padding: 36rpx 40rpx 32rpx;
   text-align: center;
   background: var(--primary-light);
   transition: all 0.2s ease;
@@ -20,9 +20,10 @@
 }
 
 .upload-icon {
-  width: 100rpx;
-  height: 100rpx;
-  margin-bottom: 16rpx;
+  display: block;
+  width: 280rpx;
+  height: 280rpx;
+  margin: 0 auto 8rpx;
 }
 
 .upload-hint {
@@ -427,10 +428,11 @@
   transform: scale(0.95);
 }
 
-.feature-icon {
+.feature-icon-img {
   display: block;
-  font-size: 40rpx;
-  margin-bottom: 10rpx;
+  width: 88rpx;
+  height: 88rpx;
+  margin: 0 auto 12rpx;
 }
 
 .feature-title {
