@@ -1,28 +1,19 @@
-"""通用 tool → 底层 operation 的映射 + 参数过滤（v1.3 / 阶段5；v1.3.0 sources 重构）。
+"""通用 tool → 底层 operation 的映射 + 参数过滤。
 
-背景：AI 可见的 tool 从 23 个细粒度合并为 8 个通用 tool（prompts.TOOLS）。
-执行层（ffmpeg_service 的 23 个 builder + operations.yaml）保持不变。
+AI 可见的 tool 从 23 个细粒度合并为 8 个通用 tool（prompts.TOOLS）。
 本模块在 planner 拆 plan 时，把 AI 返回的「通用 tool + action + params」解析回
 底层 operation 与「按 action 白名单过滤后的 params」；sources 的规范化/校验
-统一委托 `source_resolver`（v1.3.1 S3 收口，错误以 SourceError 子类抛出）。
+统一委托 source_resolver（错误以 SourceError 子类抛出）。
 
-设计（开发文档 §五 + v1.3 sources 重构设计）：
-- MAPPING[tool][action] = ActionSpec(operation, filter, src)
-  - filter = None        → 无参操作，operation params 为空 dict
-  - filter = [keys]      → 从 AI params 中按白名单同名提取
-  - filter = callable    → 自定义参数构造（如 transform 的 direction→action 翻译）
-  - src     = None                  → 单文件操作，AI 可省略 sources（默认引用 up0）
-  - src     = [role, ...]           → 固定多角色输入（顺序即传给 builder 的 input_paths 顺序）
-  - src     = {"min":N,"kind":K}    → 同类多文件输入（如 merge），AI 必须给 sources
-- resolve(tool, action, params, source_ctx) -> (operation, operation_params, sources)
-  - source_ctx: {"upload_count": int}，用于校验 upN 越界
-  - sources: 规范化后的有序引用列表，如 [{"role":"video","ref":"step0"},{"role":"audio","ref":"up1"}]
-    ref 命名空间：upN = 第 N 个上传文件（0 起，同文件列表行号）；stepK = 第 K 步输出（前序）
-  - 结构性校验在 source_resolver.normalize_sources 做；kind 强校验与 ref→路径解析在执行器做
-    （stepK 指向运行中输出，resolve_paths 在 executor）
-- resolve 不再透传 file_indices / video_index / audio_index / image_index / subtitle_index
-  到 params；这些位置语义改由 sources 表达（决策 6/7）
-- 启动 fail-fast：23 个 operation 每个都能被某个 tool+action 映射到（防漏）
+MAPPING[tool][action] = ActionSpec(operation, filter, src)
+- filter = None        → 无参操作，operation params 为空 dict
+- filter = [keys]      → 从 AI params 中按白名单同名提取
+- filter = callable    → 自定义参数构造（如 transform.direction → action 翻译）
+- src = None           → 单文件操作，AI 可省略 sources（默认引用 up0）
+- src = [role, ...]    → 固定多角色输入（顺序即 input_paths 顺序）
+- src = {"min":N,"kind":K} → 同类多文件输入，AI 必须给 sources
+
+启动 fail-fast：23 个 operation 每个都能被某个 tool+action 映射到（防漏）。
 """
 
 from dataclasses import dataclass
@@ -130,12 +121,6 @@ MAPPING: dict[str, dict[str, ActionSpec]] = {
 }
 
 
-# ═══════════════════════════ sources 解析（v1.3.1 S3 收口） ═══════════════════════════
-# 引用解析/规范化统一在 source_resolver（parse_ref / normalize_sources / resolve_paths），
-# 错误为 SourceError 子类（ForwardRefError / OutOfRangeRefError / BadRefError 等），
-# 取代 v1.3.0 曾依赖的中文错误文案跨模块匹配（"前向" in str(e)）。
-
-
 # ═══════════════════════════ 解析 ═══════════════════════════
 
 
@@ -151,11 +136,11 @@ def resolve(
     Args:
         tool: 8 个通用 tool 名之一（如 timeline）
         action: 该 tool 的子操作枚举值（如 trim）
-        params: AI 填写的通用参数 dict（可能含 sources 与本 action 用不到的键；
-            索引键 file_indices/video_index/... 一律忽略，位置语义由 sources 表达）
-        source_ctx: {"upload_count": int}，上传文件总数（校验 upN）；缺省/为 None 表示
-            上传数未知，跳过 upN 上界越界校验（仅做语法与 role 校验，供 preview 等无文件上下文场景）
-        allow_step_index: 当前可引用的最大前序步（前向/自引用校验用；默认 -1 表示不可引前序输出）
+        params: AI 填写的通用参数 dict（file_indices/video_index/... 等键一律忽略，
+            位置语义由 sources 表达）
+        source_ctx: {"upload_count": int}，上传文件总数；None 表示上传数未知
+            （仅做语法与 role 校验，供 preview 等无文件上下文场景）
+        allow_step_index: 当前可引用的最大前序步（默认 -1 表示不可引前序输出）
     Returns:
         (operation, operation_params, sources)
 
@@ -185,8 +170,7 @@ def resolve(
             raise ValueError(f"tool[{tool}].{action} 参数构造失败: {e}") from e
 
     sources = normalize_sources(raw_sources, spec.src, upload_count, allow_step_index)
-    # v1.3.1 F1：已声明 params.schema 的操作做参数归一化（enum 别名/缺省/自造键丢弃），
-    # 非法 enum 值在此抛 InvalidParamError（早失败，不静默兜底）
+    # 对已声明 schema 的操作做参数归一化（enum 别名/缺省/自造键丢弃）
     op_params = normalize_params(spec.operation, op_params)
     return spec.operation, op_params, sources
 
@@ -227,6 +211,5 @@ def validate_coverage() -> None:
 
 validate_coverage()
 
-# §7.4 #1/#2 参数契约交叉校验（带 declared-schema guard）。
-# 放在本模块底部：tool_mapping / param_spec 均已完整加载后才执行（validator 延迟 import prompts）。
+# 参数契约交叉校验（tool_mapping / param_spec 均已加载后才执行）
 _param_spec.validate_param_contract()

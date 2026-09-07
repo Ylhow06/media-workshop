@@ -14,7 +14,7 @@ from app.routers import auth, upload, task, download, user, agreement, credit
 from app.seed_data import AGREEMENT_SEEDS
 from app.tasks import init_arq_pool, close_arq_pool
 
-configure_logging()   # 日志级别由 settings.LOG_LEVEL（.env）控制，app.* 内部默认 INFO
+configure_logging()
 
 
 class _HealthCheckLogFilter(logging.Filter):
@@ -94,7 +94,7 @@ _title = "言影智剪 API"
 
 app = FastAPI(
     title=_title,
-    version="1.3.0",
+    version="1.3.1",
     docs_url=None,  # 手动注册以替换 CDN（jsdelivr 国内被墙）
     redoc_url="/redoc" if enable_docs else None,
     openapi_url=_openapi_url,
@@ -109,7 +109,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 注册路由
+
 app.include_router(auth.router)
 app.include_router(upload.router)
 app.include_router(task.router)
@@ -118,7 +118,6 @@ app.include_router(user.router)
 app.include_router(agreement.router)
 app.include_router(credit.router)
 
-# ── 手动注册 /docs（替换默认 CDN 为国内可访问的 bootcdn） ──
 if enable_docs:
     @app.get("/docs", include_in_schema=False)
     async def custom_swagger_ui_html():
@@ -162,5 +161,4 @@ def _seed_agreements():
     finally:
         db.close()
 
-# 挂载静态文件服务 — 用于头像等静态资源访问（放在最后，避免拦截 API 路由）
 app.mount("/static", StaticFiles(directory=settings.UPLOAD_DIR), name="static")

@@ -1,12 +1,7 @@
 """FFmpeg 命令拼装与执行服务。
 
-v1.2.0 架构变更：
-- ffprobe 扩展返回 video_codec / audio_codec / r_frame_rate / sample_rate
-- 输出扩展名规则从 operations.yaml 读取（不再硬编码 ext_map）
-- 参数数据（编码器映射/CRF/水印默认值/滤镜模板/操作元数据）从 operations.yaml 读取
-- build_ffmpeg_command 签名改为 (input_paths, ...) → (cmd, output_path, temp_files)
-- 启动时校验「YAML 操作集合 ⊆ builder 注册集合」，防止配置与代码脱节
-- run_ffmpeg 逻辑不变
+所有参数数据（编码器映射/CRF/水印默认值/滤镜模板/操作元数据）从 operations.yaml 读取，
+output_ext 规则由 YAML 管理。build_ffmpeg_command 支持单操作展开多命令（如分段倒放）。
 """
 
 import asyncio
@@ -29,7 +24,7 @@ from app.services.operation_config import ops_config
 _VIDEO_EXTENSIONS = {"mp4", "avi", "mov", "mkv", "flv", "webm"}
 _AUDIO_EXTENSIONS = {"mp3", "wav", "aac", "flac", "ogg", "m4a", "wma"}
 _IMAGE_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
-_SUBTITLE_EXTENSIONS = {"srt", "ass"}          # v1.2.3 新增
+_SUBTITLE_EXTENSIONS = {"srt", "ass"}
 _VALID_EXTENSIONS = _VIDEO_EXTENSIONS | _AUDIO_EXTENSIONS | _IMAGE_EXTENSIONS
 
 
@@ -58,7 +53,7 @@ def detect_kind(filepath: str) -> str:
     ext = _get_extension(filepath)
     if ext in _IMAGE_EXTENSIONS:
         return "image"
-    if ext in _SUBTITLE_EXTENSIONS:             # v1.2.3 新增
+    if ext in _SUBTITLE_EXTENSIONS:
         return "subtitle"
     if ext in _AUDIO_EXTENSIONS:
         return "audio"
@@ -79,7 +74,7 @@ def _parse_fps(fps_str: str) -> str:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# ffprobe 扩展（v1.2.0：增加 codec 细分 + fps + sample_rate）
+# ffprobe（音视频元信息提取）
 # ═══════════════════════════════════════════════════════════════════════════
 
 async def ffprobe(file_path: str) -> dict:
@@ -123,7 +118,7 @@ async def ffprobe(file_path: str) -> dict:
 
     result["video_codec"] = video_codec
     result["audio_codec"] = audio_codec
-    result["codec_name"] = video_codec or audio_codec   # 兼容旧字段
+    result["codec_name"] = video_codec or audio_codec
     result["has_audio"] = audio_codec is not None
     result["sample_rate"] = sample_rate
     return result
@@ -180,8 +175,6 @@ def _resolve_output_path(
 # 签名统一为 (input_paths: list[str], output_path: str, params: dict)
 # 单文件操作取 input_paths[0]；多文件操作按需索引
 # ═══════════════════════════════════════════════════════════════════════════
-
-# ── v1.0.0 保留 ──
 
 def _build_convert_format(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     fmt = params.get("output_format", "mp3")
@@ -261,8 +254,6 @@ def _build_extract_audio(input_paths: list[str], output_path: str, _params: dict
             "-vn", "-acodec", "libmp3lame", output_path]
 
 
-# ── v1.1.0 新增 ──
-
 def _render_watermark_image(
     text: str, font_path: str, font_size: int, output_path: str
 ) -> tuple[int, int]:
@@ -292,10 +283,10 @@ def _build_add_watermark(input_paths: list[str], output_path: str, params: dict)
     """文字水印：PIL 渲染 PNG + ffmpeg overlay 叠加。返回 (cmd, [wm_png_path])。"""
     text = params.get("text")
     if not isinstance(text, str) or not text.strip():
-        # 缺 text 属规划类错误（此前直接 params["text"] 抛 KeyError → 被当系统异常）
+        # 缺 text 属规划类错误 → 转 ValueError
         raise ValueError("文字水印缺少文字内容（text），请补充要添加的文字")
     text = text.strip()
-    # v1.3.1 F1：位置经 param_spec 读取（schema 默认/别名归一；非法值抛错，不静默回退）
+    # 位置经 param_spec 读取（schema 默认/别名归一；非法值抛错）
     position = param_spec.get_value(
         "add_watermark", params, "position", default="bottom_right"
     )
@@ -403,15 +394,8 @@ async def _build_crop(input_paths: list[str], output_path: str, params: dict) ->
             "-c:v", "libx264", "-c:a", "aac", output_path]
 
 
-# ── v1.1.1 新增 ──
-
 async def _build_reverse(input_paths: list[str], output_path: str, _params: dict):
     """倒放：音频整段 areverse；视频按时长自动选「整段」或「自动分段倒放」。
-
-    reverse 滤镜需将整段视频解码缓存到内存，内存占用与时长正相关。
-    视频时长 <= REVERSE_SEGMENT_SECONDS 时整段 reverse（单命令）；
-    > 阈值时自动分段倒放（切分→逐段 reverse→concat 命令序列，见
-    _build_reverse_segmented）。音频使用 areverse 滤镜，内存极小，不限制时长。
 
     Returns:
         单命令时返回 list[str]；分段倒放返回 (commands, temp_files)。
@@ -446,17 +430,16 @@ async def _build_reverse_segmented(
 ):
     """长视频自动分段倒放（内存友好），返回命令序列 + 中间文件。
 
-    策略（v1.3 修正版：先切段、再逐段倒放，避免 seek 与 reverse 同命令内容错乱）：
-      1. 把源切成 N 段正序干净片段 seg_i（输出端 seek：-ss/-t 放 -i 后，精确裁剪、不 reverse）
-      2. 对每段 seg_i 单独 reverse → 倒放段 rseg_i（作用在时长确定、干净的片段上）
-      3. 倒序 concat：将 rseg_N..rseg_1 统一重编码拼成倒放的无声视频 silent
-      4. 音频整段 areverse（内存极小）输出 audio_rev
+    策略：
+      1. 切 N 段正序干净片段 seg_i（输出端 seek 精确裁剪）
+      2. 对每段单独 reverse → 倒放段 rseg_i
+      3. 倒序 concat 拼成倒放无声视频 silent
+      4. 音频整段 areverse 输出 audio_rev
       5. 合并倒放无声视频 + 倒放音频 → 最终 output_path
 
     无音轨视频仅走 1+2+3，concat 直接输出到 output_path。
-
-    旧实现将「-ss 前置 input-seek + reverse」放同一命令，实测在部分 ffmpeg/源上会
-    读串到文件末尾，导致各段内容错乱、时长不一（画面只剩末段）。故拆成两步。
+    拆分原因：旧实现将 -ss seek 与 reverse 放同一命令会读串到文件末尾，
+    导致各段内容错乱，故拆成两步执行。
 
     Returns:
         (commands: list[list[str]], temp_files: list[str])
@@ -469,7 +452,7 @@ async def _build_reverse_segmented(
     commands: list[list[str]] = []
     temp_files: list[str] = []
 
-    # 1. 切 N 段正序片段 seg_i（输出端 seek 精确裁剪，纯剪切重编码，不含 reverse）
+    # 1. 切 N 段正序片段（输出端 seek 精确裁剪，纯剪切重编码，不含 reverse）
     segs: list[str] = []
     for i in range(1, num + 1):
         start = (i - 1) * seg
@@ -501,11 +484,9 @@ async def _build_reverse_segmented(
             rseg_path,
         ])
 
-    # 3. 倒序 concat 拼成倒放无声视频（无音轨时即最终结果）
-    #    concat demuxer 会把列表内 file 路径相对「列表文件所在目录」解析；
-    #    而 output_path/RESULT_DIR 在 Windows 下可能是相对路径（./data/results\），
-    #    若列表内容也写相对路径会再叠一层前缀（如 ./data/results\./data/results\...）
-    #    → 找不到文件。故列表内统一写绝对路径。
+    # 3. 倒序 concat 拼成倒放无声视频
+    #    concat demuxer 路径相对于列表文件所在目录解析；Windows 下 RESULT_DIR
+    #    可能是相对路径，列表内统一写绝对路径避免路径重复前缀。
     concat_list = os.path.join(directory, f"{prefix_root.rsplit(os.sep, 1)[-1]}_concat.txt")
     with open(concat_list, "w", encoding="utf-8") as f:
         for rp in reversed(rsegs):
@@ -547,15 +528,8 @@ async def _build_reverse_segmented(
     return commands, temp_files
 
 
-# ── v1.2.0 新增：多文件操作 ──
-
 async def _build_merge_videos(input_paths: list[str], output_path: str, params: dict) -> list[str]:
-    """合并视频：filter_complex concat，统一 scale/fps/采样率到第一个文件，重编码 mp4。
-
-    所有输入统一缩放到第一个文件的分辨率（letterbox 不变形），
-    帧率统一为第一个文件的帧率，音频统一 48000Hz。
-    v1.3 sources 重构：input_paths 已由执行器按 sources 有序选好（顺序即合并顺序）。
-    """
+    """合并视频：filter_complex concat，统一 scale/fps/采样率到第一个文件，重编码 mp4。"""
     chosen = list(input_paths)
     n = len(chosen)
 
@@ -592,7 +566,6 @@ async def _build_merge_audios(
 
     Returns:
         (cmd, temp_files) —— temp_files 含 concat 列表文件（demuxer 模式时需要清理）
-    v1.3 sources 重构：input_paths 已由执行器按 sources 有序选好（顺序即拼接顺序）。
     """
     chosen = list(input_paths)
     out_fmt = params.get("output_format", "mp3")
@@ -634,10 +607,7 @@ async def _build_merge_audios(
 async def _build_replace_audio(
     input_paths: list[str], output_path: str, params: dict,
 ) -> list[str]:
-    """替换音轨：apad 静音补齐 + -t 截断，双保险对齐视频时长。
-
-    v1.3 sources 重构：input_paths[0]=视频、input_paths[1]=音频（执行器按 sources 已排好）。
-    """
+    """替换音轨：apad 静音补齐 + -t 截断，双保险对齐视频时长。"""
     video_path = input_paths[0]
     audio_path = input_paths[1]
     if detect_kind(video_path) != "video":
@@ -664,10 +634,7 @@ async def _build_replace_audio(
 async def _build_add_image_watermark(
     input_paths: list[str], output_path: str, params: dict,
 ) -> list[str]:
-    """图片水印：按视频宽度比例缩放图片，overlay 叠加。
-
-    v1.3 sources 重构：input_paths[0]=视频、input_paths[1]=图片（执行器按 sources 已排好）。
-    """
+    """图片水印：按视频宽度比例缩放图片，overlay 叠加。"""
     video_path = input_paths[0]
     image_path = input_paths[1]
     if detect_kind(video_path) != "video":
@@ -703,10 +670,7 @@ async def _build_add_image_watermark(
 
 
 async def _build_mix_audio(input_paths: list[str], output_path: str, params: dict) -> list[str]:
-    """混音：amix normalize=1 自动均衡各轨音量。
-
-    v1.3 sources 重构：input_paths 已由执行器按 sources 有序选好（顺序即混音轨道顺序）。
-    """
+    """混音：amix normalize=1 自动均衡各轨音量。"""
     chosen = list(input_paths)
     n = len(chosen)
     out_fmt = params.get("output_format", "mp3")
@@ -725,15 +689,12 @@ async def _build_mix_audio(input_paths: list[str], output_path: str, params: dic
     return cmd
 
 
-# ── v1.2.1 新增：配音混音 / 去除原生音轨 ──
-
 async def _build_add_audio_track(
     input_paths: list[str], output_path: str, params: dict,
 ) -> list[str]:
-    """添加音轨（配音）：视频有原音轨时与原声混音（保留原声），无音轨时直接添加。
+    """添加音轨（配音）：视频有原音轨时与原声混音，无音轨时直接添加。
 
-    v1.3 sources 重构：input_paths[0]=视频、input_paths[1]=音频（执行器按 sources 已排好）。
-    对齐策略与 replace_audio 一致：apad 静音补齐 + -t 截断，双保险对齐视频时长。
+    对齐策略与 replace_audio 一致：apad 静音补齐 + -t 截断。
     """
     video_path = input_paths[0]
     audio_path = input_paths[1]
@@ -781,8 +742,6 @@ def _build_remove_audio(input_paths: list[str], output_path: str, _params: dict)
         output_path,
     ]
 
-
-# ── v1.2.2 新增：图像增强 / 降噪 / 音高变换 ──
 
 def _build_enhance(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     """视频图像增强：boxblur 柔化 + unsharp 锐化 + eq 提亮（轻美颜近似，不含人脸形变）。"""
@@ -856,15 +815,10 @@ async def _build_pitch_shift(input_paths: list[str], output_path: str, params: d
     return cmd
 
 
-# ── v1.2.3 新增：字幕烧录 ──
-
 async def _build_burn_subtitle(
     input_paths: list[str], output_path: str, params: dict,
 ) -> list[str]:
-    """字幕烧录：subtitles 滤镜（libass），视频+音频重编码输出 mp4。
-
-    v1.3 sources 重构：input_paths[0]=视频、input_paths[1]=字幕（执行器按 sources 已排好）。
-    """
+    """字幕烧录：subtitles 滤镜（libass），视频+音频重编码输出 mp4。"""
     video_path = input_paths[0]
     subtitle_path = input_paths[1]
     if detect_kind(video_path) != "video":
@@ -892,35 +846,28 @@ async def _build_burn_subtitle(
 # ═══════════════════════════════════════════════════════════════════════════
 
 _OPERATION_BUILDERS: dict[str, callable] = {
-    # v1.0.0 单文件
     "convert_format":     _build_convert_format,
     "trim":               _build_trim,
     "adjust_resolution":  _build_adjust_resolution,
     "extract_audio":      _build_extract_audio,
-    # v1.1.0 单文件
     "add_watermark":      _build_add_watermark,
     "change_speed":       _build_change_speed,
     "rotate":             _build_rotate,
     "adjust_volume":      _build_adjust_volume,
     "compress":           _build_compress,
     "crop":               _build_crop,
-    # v1.1.1 单文件
     "reverse":            _build_reverse,
-    # v1.2.0 多文件
     "merge_videos":       _build_merge_videos,
     "merge_audios":       _build_merge_audios,
     "replace_audio":      _build_replace_audio,
     "add_image_watermark": _build_add_image_watermark,
     "mix_audio":          _build_mix_audio,
-    # v1.2.1 新增
     "add_audio_track":    _build_add_audio_track,
     "remove_audio":       _build_remove_audio,
-    # v1.2.2 新增
     "enhance":            _build_enhance,
     "denoise_audio":      _build_denoise_audio,
     "denoise_video":      _build_denoise_video,
     "pitch_shift":        _build_pitch_shift,
-    # v1.2.3 新增
     "burn_subtitle":      _build_burn_subtitle,
 }
 
@@ -936,32 +883,25 @@ async def build_ffmpeg_command(
     input_paths: list[str], output_dir: str, task_id: str,
     operation: str, params: dict,
 ) -> tuple[list[list[str]], str, list[str]]:
-    """拼装 FFmpeg 命令序列（v1.3/阶段4：支持单操作展开多命令，如分段倒放）。
+    """拼装 FFmpeg 命令序列（支持单操作展开多命令，如分段倒放）。
 
     Args:
-        input_paths: 输入文件路径列表（执行器已按该步 sources 有序选好；顺序即多文件操作
-            的消费顺序。单文件操作即作用于其 [0]）
+        input_paths: 输入文件路径列表（执行器已按 sources 有序选好）
         output_dir: 输出目录，必须在 RESULT_DIR 下
         task_id: 任务 UUID，用作输出文件名前缀
-        operation: 操作类型（tool name）
+        operation: 操作类型
         params: AI 返回的结构化参数字典
 
     Returns:
         (commands, output_path, temp_files)
-        commands: 需依次执行的命令列表，每条是 list[str]（单操作通常 1 条；
-                  分段倒放会展开为切分/逐段reverse/concat 等多条）
-        output_path: 最后一条命令的最终输出文件（= 本操作结果）
-        temp_files: 本次拼装产生的临时文件（concat 列表、水印 PNG、分段中间段等），
-                    由调用方在任务结束后统一清理；无临时文件时为空列表
+        commands: 需依次执行的命令列表（分段倒放展开为多条）
+        output_path: 最终输出文件路径
+        temp_files: 临时文件列表（由调用方在任务结束后统一清理）
 
     Raises:
         ValueError: 路径不在白名单内、操作类型不支持、输入校验失败、扩展名非法
     """
-    # 1. 路径白名单（所有输入）：允许 UPLOAD_DIR 与 RESULT_DIR 两个目录下文件。
-    #    v1.3 sources 重构：多步执行时第 N 步输入 = 上一步写到 RESULT_DIR/{task_id}/
-    #    的中间产物（白名单必须放行 RESULT_DIR，否则第 2 步起必失败 = 原 B1）。
-    #    执行器层已保证只把本任务上传文件与本任务中间产物传入，此处仅做目录级
-    #    路径穿越/外部目录防护。
+    # 路径白名单：允许 UPLOAD_DIR 与 RESULT_DIR 两个目录下的文件
     upload_dir = os.path.realpath(settings.UPLOAD_DIR)
     result_dir = os.path.realpath(settings.RESULT_DIR)
     for p in input_paths:
@@ -977,23 +917,20 @@ async def build_ffmpeg_command(
         raise ValueError(f"不支持的操作类型: {operation}")
     _validate_inputs(input_paths, operation)
 
-    # 3. 输出路径（YAML output_ext 规则）
+    # 输出路径（YAML output_ext 规则）
     output_path = _resolve_output_path(input_paths, output_dir, task_id, operation, params)
 
-    # 4. 派发 builder
+    # 派发 builder
     builder = _OPERATION_BUILDERS[operation]
     result = await builder(input_paths, output_path, params) if asyncio.iscoroutinefunction(builder) \
         else builder(input_paths, output_path, params)
 
-    # 兼容多种 builder 返回：
-    #   cmd (list[str]) 单命令
-    #   (cmd, temp_files)                    单命令 + 临时文件
-    #   (commands: list[list[str]], temp_files)  多命令 + 临时文件（分段倒放）
+    # 兼容多种 builder 返回格式
     if isinstance(result, tuple):
         first, temp_files = result[0], list(result[1]) if len(result) > 1 else []
     else:
         first, temp_files = result, []
-    # 区分「单条命令」(元素为 str) 与「多命令序列」(元素为 list)
+    # 区分单条命令与多命令序列
     if first and isinstance(first[0], list):
         commands: list[list[str]] = first
     else:

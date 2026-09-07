@@ -1,14 +1,9 @@
-"""plan 存取与校验（v1.3.1 S2 收口）。
+"""plan 存取与校验。
 
-v1.3.0 起 plan 的落库格式 / 确认快照读取与强校验 / 单步兼容字段回填 / 步数统计
-分散在 `routers/task.py`（_store_preview_plan、_get_plan_total_steps）与
-`tasks/process_task.py`（_load_confirmed_steps、_validate_confirmed_steps、执行期落库）两处，
-本模块收口为唯一实现，行为与 v1.3.0 逐字一致（行为冻结）。
-
-plan 结构（v1.3.0 定义，不变）：
-    task.plan = json.dumps({"steps": [{"operation", "params", "sources"}, ...]})
-确认快照语义：入队前已写入的 task.plan 即「预检确认快照」；process_task 采用前强校验，
-失败回退 AI 拆解（validate_steps 抛 PlanSnapshotError）。
+本模块是 plan 存取与校验的唯一实现：
+- task.plan = json.dumps({"steps": [{"operation", "params", "sources"}, ...]})
+- 入队前已写入的 task.plan 即「预检确认快照」
+- process_task 执行前强校验，失败回退 AI 拆解（validate_steps 抛 PlanSnapshotError）
 """
 
 import json
@@ -46,7 +41,7 @@ def store_plan(task, steps: list[dict]) -> None:
     """落库 plan 并回填单步兼容字段（不 commit，事务由调用方管理）。
 
     - task.plan = {"steps": [...]}
-    - 单步时回填 operation_type / ai_params（供列表/详情展示，v1.3.0 约定）
+    - 单步时回填 operation_type / ai_params（供列表/详情展示）
     - 空/非法输入直接忽略（幂等，不覆盖已有 plan）
     """
     if not steps or not isinstance(steps, list) or not steps:
@@ -101,8 +96,7 @@ def validate_steps(
             raise PlanSnapshotError(f"第 {idx + 1} 步操作不受支持: {operation}")
         if not isinstance(params, dict):
             raise PlanSnapshotError(f"第 {idx + 1} 步 params 非法: {params!r}")
-        # v1.3.0：必填参数缺失（如 add_watermark 缺 text）→ 校验失败回退 AI 拆解，
-        # 避免把缺参快照执行到一半才在 builder 报错（对应"系统异常: 'text'"案例）。
+        # 必填参数缺失 → 校验失败回退 AI 拆解（避免执行中途才在 builder 报错）
         missing = missing_required_params(operation, params)
         if missing:
             raise PlanSnapshotError(
@@ -111,8 +105,7 @@ def validate_steps(
         raw_sources = step.get("sources") or []
         if not isinstance(raw_sources, list):
             raise PlanSnapshotError(f"第 {idx + 1} 步 sources 非法: {raw_sources!r}")
-        # 显式 sources 数量对上界（单文件多填即拦，对应 136 类错误）与下界
-        # （显式给了却不足 min，如 merge 只给 1 个）；空 sources 由执行器链式补默认，不在此限。
+        # 显式 sources 数量须对上界与下界；空 sources 由执行器链式补默认
         if spec.inputs.max is not None and len(raw_sources) > spec.inputs.max:
             raise PlanSnapshotError(
                 f"第 {idx + 1} 步 {operation} 最多 {spec.inputs.max} 个输入，"

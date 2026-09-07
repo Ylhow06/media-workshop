@@ -1,15 +1,12 @@
-"""arq 异步任务入口（v1.3.1 S4 瘦身）：读任务 → 取 plan → 执行 → 终局清理。
+"""arq 异步任务入口：读任务 → 取 plan → 执行 → 终局清理。
 
-v1.3（阶段3）引入管线编排；v1.3.1 S4 起执行循环迁至 `services/executor.py`，
-本文件只保留**编排主干**：
+执行循环在 services/executor.py；本文件只保留编排主干：
 1. session 生命周期与任务状态终局写入
 2. 输入文件读取（task_files 全量 / 单文件兼容）
-3. 选模型（provider_resolver，含积分降级）+ 计费回调装配（credit_service.make_usage_hook）
-4. 取 plan：优先「预检确认快照」（plan_store），无/校验失败回退 AI 拆解
-5. 调 `executor.execute_plan` 执行；成功/失败统一终结清理，成功后延迟清理入队
+3. 选模型（含积分降级）+ 计费回调装配
+4. 取 plan：优先「预检确认快照」，无/校验失败回退 AI 拆解
+5. 调 executor.execute_plan 执行；成功/失败统一终结清理，成功后延迟清理入队
 6. 兜底异常 → 标记 failed + 清理
-
-执行器细节（sources 解析 / build / run / replan / 超时预算 / ffmpeg_command 累积）见 executor。
 """
 
 import asyncio
@@ -41,9 +38,7 @@ from app.services.task_workspace import (
 
 logger = logging.getLogger(__name__)
 
-# arq worker 独立启动（`arq app.tasks.process_task.WorkerSettings`）不经过 main.py 的
-# configure_logging；此处兜底配置（读取 settings.LOG_LEVEL），保证任务执行 / LLM 调用
-# 日志在 worker 侧可观测。root 已有 handler（如 FastAPI 进程内）时不重复配置。
+# arq worker 独立启动时不经过 main.py 的 configure_logging，此处兜底配置
 if not logging.getLogger().handlers:
     configure_logging()
 
@@ -95,10 +90,10 @@ async def process_media_task(ctx, task_id: str):
         inputs = _get_task_inputs(db, task)
         input_paths = [i["input_path"] for i in inputs]
         filenames = [i["original_filename"] for i in inputs]
-        # 2b. 上传文件 kind 列表（供 sources role 强校验 / 确认快照校验）
+        # 上传文件 kind 列表（供 sources role 强校验）
         upload_kinds = [i.get("kind") or detect_kind(i["input_path"]) for i in inputs]
 
-        # 3. 解析模型 provider（唯一入口 provider_resolver：统一含积分闸门 F2；None 无可用模型）
+        # 解析模型 provider（统一含积分闸门；None 无可用模型）
         provider_spec = resolve_for_call(
             db.query(User).filter_by(id=task.user_id).first()
         )
@@ -113,15 +108,13 @@ async def process_media_task(ctx, task_id: str):
         task.current_step = 0
         db.commit()
 
-        # 4b. 计费回调（唯一入口 credit_service.make_usage_hook）：
-        #     每次 LLM 调用（plan/replan）返回 usage 后按 usage×credit_multiplier 扣分；
-        #     计费失败只记日志，不阻断任务主流程。
+        # 计费回调（每次 LLM 调用返回 usage 后扣分；计费失败只记日志，不阻断任务）
         on_usage = credit_service.make_usage_hook(
             db, task.user_id, provider_spec, task_id=task.task_id
         )
 
-        # 5. 获取 plan：优先采用 create 阶段落库的「预检确认快照」（v1.3）。
-        #    无快照或快照校验失败 → 回退 AI 拆解（瞬时失败重试 1 次）
+        # 获取 plan：优先采用 create 阶段落库的「预检确认快照」；
+        # 无快照或快照校验失败 → 回退 AI 拆解（瞬时失败重试 1 次）
         steps = _load_confirmed_steps(task)
         if steps is not None:
             try:
@@ -154,11 +147,11 @@ async def process_media_task(ctx, task_id: str):
             _cleanup_inputs(input_paths, temp_files)
             return
 
-        # 6. plan 落库 + 兼容单步字段（plan_store.store_plan；确认快照已在 create 阶段落库，此处幂等重写）
+        # plan 落库 + 兼容单步字段（幂等重写）
         store_plan(task, steps)
         db.commit()
 
-        # 7. 执行器循环（executor 独立；终结失败 task 已置 failed，成功已置 success）
+        # 执行器循环（executor 独立）
         workdir = _step_workdir(task.task_id)
         result = await execute_plan(
             db=db, task=task, steps=steps, provider_id=provider_id,
@@ -167,16 +160,15 @@ async def process_media_task(ctx, task_id: str):
             on_usage=on_usage, deadline=deadline,
         )
 
-        # 9. 终局清理（成功/失败统一：输入 + 临时 + 中间产物目录；结果文件保留）
+        # 终局清理（成功/失败统一：输入 + 临时 + 中间产物目录；结果文件保留）
         _cleanup_inputs(input_paths, temp_files)
         _cleanup_workdir(workdir)
 
-        # 10. 成功后安排结果文件 30 分钟后自动删除
+        # 成功后安排结果文件 30 分钟后自动删除
         if result.ok and result.result_path:
             await _schedule_cleanup(ctx, result.result_path)
 
     except Exception as e:
-        # 兜底异常处理：标记失败 + 清理所有输入和临时/中间文件
         logger.exception("task %s 处理异常（已标记失败）: %s", task_id, e)
         try:
             task = db.query(Task).filter_by(task_id=task_id).first()

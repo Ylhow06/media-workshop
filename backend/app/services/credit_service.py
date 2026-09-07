@@ -1,14 +1,10 @@
-"""积分服务（v1.3 / 阶段7）：签到发放、计费扣减、流水留痕。
+"""积分服务：签到发放、计费扣减、流水留痕。
 
 核心换算（config.py 默认，可配）：
 - 签到每日发放 CHECKIN_DAILY_CREDITS（10）
 - token→积分：consumed = floor(total_tokens * credit_multiplier / CREDIT_TOKEN_BASE)
-  免费模型 credit_multiplier=0 → 不扣
 - 最小积分单位 CREDIT_MIN_UNIT（1）；不足 1 不扣
 - 余额可为负（签到补）；CREDIT_DOWNGRADE_THRESHOLD 供付费降级判断
-
-数据落库（阶段2 已建表）：
-- user.credits 余额；Checkin 签到（unique(user_id, date)）；CreditTransaction 流水
 """
 
 import logging
@@ -27,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 def _today() -> str:
-    """签到自然日（YYYY-MM-DD）。与前端本地自然日一致（服务器时区建议东八区）。"""
+    """签到自然日（YYYY-MM-DD）。与前端本地自然日一致。"""
     return datetime.now().date().isoformat()
 
 
@@ -104,8 +100,6 @@ def deduct_usage(
 ) -> int:
     """LLM 调用后按 usage×credit_multiplier 精确扣分。
 
-    免费模型（is_free / multiplier=0）不扣。usage 缺失（模型未返回）视为 0 不扣。
-
     Returns:
         实际扣除的积分（免费/不足基准时为 0）
     """
@@ -132,11 +126,10 @@ def make_usage_hook(
     provider: ProviderSpec,
     task_id: str | None = None,
 ) -> Callable[[dict], None]:
-    """构造 LLM usage 计费回调（计费唯一入口，v1.3.1 S1 收口）。
+    """构造 LLM usage 计费回调（计费唯一入口）。
 
-    替换 process_task / routers.task 里各自维护的 `_on_usage`：
     - 每次 LLM 调用返回 usage 时按 usage×credit_multiplier 扣分（免费/无 usage 不扣）
-    - 计费失败只记日志，**不阻断**主流程（llm_service 对 on_usage 的抛错再抛因此不会触发）
+    - 计费失败只记日志，不阻断主流程
     """
     def _hook(usage: dict) -> None:
         try:

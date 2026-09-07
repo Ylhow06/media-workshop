@@ -56,7 +56,7 @@ def _column_to_sqlite(col) -> str:
 
 
 def get_db():
-    """FastAPI 依赖注入"""
+    """FastAPI 依赖注入：返回 session 并在 finally 中关闭"""
     db = SessionLocal()
     try:
         yield db

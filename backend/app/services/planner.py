@@ -1,14 +1,11 @@
-"""管线规划模块（v1.3）：plan 拆解、纠错 replan、预检澄清（阶段6）。
+"""管线规划模块：plan 拆解、纠错 replan、预检澄清。
 
 复用 llm_service（低层 OpenAI 兼容调用）。planner 负责业务语义：
 - 组装 user message（文件列表 + 用户描述）
-- 用 8 个通用 tool（prompts.TOOLS，阶段5 由 23 operation 合并而来）让 AI
-  一次返回多个 tool_calls（数组顺序即执行顺序）
-- 每个 tool_call 是「通用 tool + action + params」，经 tool_mapping.resolve
-  映射回底层 operation 有序 steps [{operation, params}]，供执行器使用
+- 用 8 个通用 tool（prompts.TOOLS）让 AI 一次返回多个 tool_calls（数组顺序即执行顺序）
+- 每个 tool_call 经 tool_mapping.resolve 映射回底层 operation 有序 steps
 - 无 tool_call（AI 表示暂不支持等）→ 抛 ValueError(UNSUPPORTED_MESSAGE)
-- 阶段6：preview_plan 用专用 preview_response tool 做执行前预检
-  （可规划 plan / 需澄清 clarify）
+- preview_plan 用专用 preview_response tool 做执行前预检（可规划 plan / 需澄清 clarify）
 """
 
 import json
@@ -38,15 +35,14 @@ def _build_user_message(description: str, filenames: list[str]) -> str:
 def _tool_calls_to_steps(
     tool_calls: list, filenames: list[str], *, step_offset: int = 0
 ) -> list[dict]:
-    """把接口返回的原始 tool_calls（通用 tool + action）映射为有序底层 operation steps。
+    """把接口返回的原始 tool_calls 映射为有序底层 operation steps。
 
     Args:
         tool_calls: LLM 返回的 tool_calls
         filenames: 上传文件名称列表（顺序 0 起，长度=上传文件数，用于 source_ctx 校验 upN）
-        step_offset: 本批 steps 在全局产出序列中的起始下标（D1 加固）。
-            - 初次拆解（plan_operation）= 0：前序无产出，不可引前序
-            - replan = 失败时已成功产出数 done：允许引用 step0..done-1 的**既有产出**
-              （此前固定从 -1 起，replan 引用已产出步骤会被误判前向引用）
+        step_offset: 本批 steps 在全局产出序列中的起始下标。
+            - 初次拆解 = 0：前序无产出，不可引前序
+            - replan = 失败时已成功产出数 done：允许引用 step0..done-1 的既有产出
 
     Returns:
         [{"operation": <底层 operation 名>, "params": {...}, "sources": [...]}, ...]
@@ -58,7 +54,6 @@ def _tool_calls_to_steps(
     steps: list[dict] = []
     source_ctx = {"upload_count": len(filenames)}
     # 当前可引用的最大前序步下标：处理第 i 个 step 时仅可引用已产出的前序步
-    # （step_offset=0 时从 -1 起 → step0..i-1，行为与 v1.3.0 一致）
     allow_step_index = step_offset - 1
     for tc in tool_calls or []:
         fn = (tc or {}).get("function", {}) or {}
@@ -81,7 +76,6 @@ def _tool_calls_to_steps(
                 tool_name, action, params, source_ctx, allow_step_index=allow_step_index
             )
         except Exception as e:
-            # 记录失败发生的 tool/action/原始 params，便于复盘模型输出（如 sources 结构错乱）
             logger.warning(
                 "步骤解析失败 tool=%s action=%s params=%s 错误=%s",
                 tool_name, action, str(params)[:500], e,
@@ -118,9 +112,9 @@ async def plan_operation(
 ) -> list[dict]:
     """AI 把用户描述拆解为有序 steps（底层 operation）。
 
-    v1.3 方案①：AI 偶发只回文字、无 tool_call 时，追加一次带纠正提示的调用
-    （tool_choice=required 强制走工具），命中该偶发而非直接判失败；若明确表达
-    "暂不支持"则不纠正，直接失败。网络异常仍由调用方（process_task）重试。
+    AI 偶发只回文字、无 tool_call 时，追加一次带纠正提示的调用
+    （tool_choice=required 强制走工具），命中该偶发而非直接判失败；
+    若明确表达"暂不支持"则不纠正，直接失败。网络异常由调用方重试。
 
     Args:
         provider_id: 平台内置模型 provider_id
@@ -147,8 +141,7 @@ async def plan_operation(
         text = (result.message or "").strip()
         # 明确表示无法完成 → 不纠正，直接失败
         if not _looks_unsupported(text):
-            # 偶发回文字：把 AI 上次的文本作为 assistant 消息，追加纠正 user 提示，
-            # 并用 tool_choice=required 强制其走工具调用。
+            # 偶发回文字：追加纠正提示，用 tool_choice=required 强制走工具调用
             corrected_messages = list(messages) + [
                 {"role": "assistant", "content": text or ""},
                 {"role": "user", "content": _NO_TOOL_RETRY_HINT},
@@ -194,8 +187,7 @@ async def replan_operation(
         failed_operation: 失败的操作名
         error: 失败原因
         on_usage: 可选 usage 回调，透传给 llm_service 供上层计费
-        step_offset: 失败前已成功产出数（D1 加固）——允许新 steps 引用这些**既有产出**，
-            从 0 起编号保持与执行器 step_outputs 全局键一致
+        step_offset: 失败前已成功产出数——允许新 steps 引用这些既有产出
 
     Returns:
         新的剩余 steps（AI 重规划），由调用方从失败步重跑
@@ -232,7 +224,7 @@ async def replan_operation(
     return steps
 
 
-# ═══════════════════ 预检澄清（阶段6） ═════════════════════════════
+# ═══════════════════ 预检澄清 ═════════════════════════════
 
 # 8 个通用 tool 名与 action 简表（preview 系统提示用）
 _PREVIEW_TOOL_GUIDE = (
@@ -290,11 +282,8 @@ _PREVIEW_SYSTEM = (
 )
 
 # 预检专用工具（结构化：一次 tool_call 表达 plan 或 clarify）
-# ═════════ 缺必填参数自动澄清（v1.3.0）═════════════════════════════════
-# operations.yaml 声明每个 operation 的 required/any_of 后，模型产出的 plan 若漏关键
-# 参数（如文字水印漏 text），preview 不再产出"坏 plan"交给用户确认，而是转成结构化
-# 澄清问题让用户补全（数据源自 operations.yaml params 元数据，不靠模型自问自答）。
-# 操作/参数中文名与输入形态在 operation_labels（v1.3.1 S6 收口），此处不再自持。
+# operations.yaml 声明了每个 operation 的 required/any_of；
+# 模型产出漏关键参数时，preview 转成结构化澄清问题让用户补全。
 
 
 def _required_param_questions(operation: str, params: dict) -> list[dict]:
@@ -316,12 +305,11 @@ def _required_param_questions(operation: str, params: dict) -> list[dict]:
 
 
 def _fill_params_from_history(operation: str, params: dict, history: list[dict]) -> None:
-    """把 clarify_history 中已答的必填参数回填进步骤 params（v1.3.0）。
+    """把 clarify_history 中已答的必填参数回填进步骤 params。
 
-    自动澄清问题 key 形如 required_<operation>_<pk>（pk 为 operations.yaml 必填键）。
+    自动澄清问题 key 形如 required_<operation>_<pk>。
     当模型下轮 plan 仍把该值写到非标准键（如 ratio 替代 speed）或直接漏填时，
-    这里按 metadata 确定性回填，避免"用户已答、系统仍反复追问同一参数"的澄清死循环。
-    值原样回填即可：builder 内部会自行 float()/split() 处理类型。
+    这里按 metadata 确定性回填，避免用户已答仍反复追问的澄清死循环。
     """
     answers: dict = {}
     for h in history or []:
@@ -413,11 +401,7 @@ async def preview_plan(
         on_usage: 可选 usage 回调，透传给 llm_service 供上层计费
 
     Returns:
-        {"type": "plan", "steps": [{"operation", "params"}, ...]} 或
-        {"type": "clarify", "questions": [...]}
-
-    Raises:
-        ValueError: AI 未返回有效 preview_response / 解析失败
+        {"type": "plan", "steps": [...]} 或 {"type": "clarify", "questions": [...]}
     """
     file_lines = []
     for i, fn in enumerate(filenames or []):
@@ -465,21 +449,16 @@ async def preview_plan(
             params = step.get("params") or {}
             if not isinstance(params, dict):
                 params = {}
-            # 兼容模型把 sources 放步骤顶层（PREVIEW_TOOL schema 顶层已声明 sources）：
-            # params 未给 sources 时把 step.sources 并入，统一走 resolve 的引用解析。
+            # 兼容模型把 sources 放步骤顶层：params 未给时把 step.sources 并入
             if "sources" not in params and isinstance(step.get("sources"), list):
                 params["sources"] = step["sources"]
-            # preview 无上传文件上下文：不传 source_ctx，upN 仅做语法/role 校验，
-            # 越界强校验在执行侧（process_task 带真实 filenames）做。
+            # preview 无上传文件上下文：upN 仅做语法校验，越界强校验在执行侧做
             operation, op_params, sources = resolve_tool(
                 tool, action, params, allow_step_index=allow_step_index
             )
-            # v1.3.0：先把用户已答的必填参数（auto 澄清 key=required_<op>_<key>）
-            # 确定性回填，再判缺参——防止模型把值写到非标准键（如 speed 写成 ratio）
-            # 导致同一缺参被反复自动澄清（拼接开倍速死循环样本）。
+            # 先把用户已答的必填参数确定性回填，再判缺参
             _fill_params_from_history(operation, op_params, clarify_history or [])
-            # v1.3.0：模型产出的步骤缺必填参数（如文字水印缺 text）→ 不产出坏 plan，
-            # 转 clarify 让用户补全（元数据来自 operations.yaml params）。
+            # 模型产出缺必填参数 → 不产出坏 plan，转 clarify 让用户补全
             if missing_required_params(operation, op_params):
                 questions = _required_param_questions(operation, op_params)
                 logger.info(
@@ -487,7 +466,7 @@ async def preview_plan(
                     operation, json.dumps(questions, ensure_ascii=False),
                 )
                 return {"type": "clarify", "questions": questions}
-            # C(v1.3.0)：为展示生成自然语言描述，前端确认弹窗不再只显示 operation 名
+            # 为展示生成自然语言描述，前端确认弹窗不再只显示 operation 名
             steps_out.append({
                 "operation": operation,
                 "params": op_params,

@@ -27,8 +27,7 @@ class Settings:
     FFMPEG_TIMEOUT_SECONDS: int = int(os.getenv("FFMPEG_TIMEOUT_SECONDS", "300"))
     FFMPEG_CONCURRENCY: int = int(os.getenv("FFMPEG_CONCURRENCY", "1"))
     TASK_POLL_MAX_SECONDS: int = int(os.getenv("TASK_POLL_MAX_SECONDS", "300"))
-    # v1.3 新增：多步 plan 执行器的整体超时预算（秒）。单条 ffmpeg 仍按
-    # FFMPEG_TIMEOUT_SECONDS；多步/多段累加超过本预算时整单失败，防长 plan 失控。
+    # 多步 plan 执行器的整体超时预算（秒）
     TASK_TOTAL_TIMEOUT_SECONDS: int = int(os.getenv("TASK_TOTAL_TIMEOUT_SECONDS", "1800"))
 
     # Redis
@@ -40,7 +39,7 @@ class Settings:
     # 文档
     ENABLE_DOCS: bool = os.getenv("ENABLE_DOCS", "true").lower() == "true"
 
-    # v1.1.0 新增：水印字体路径
+    # 水印字体路径
     WATERMARK_FONT_PATH: str = os.getenv(
         "WATERMARK_FONT_PATH",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -50,40 +49,36 @@ class Settings:
         "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
     )
 
-    # v1.1.0 新增：压缩 CRF 映射
+    # 压缩 CRF 映射
     COMPRESS_QUALITY_CRF: dict[str, int] = {"low": 35, "medium": 28, "high": 23}
 
-    # v1.1.1 新增：倒放时长上限（秒）。v1.3（阶段4）起 reverse 支持自动分段倒放，
-    # 整体时长不再设上限；本配置保留用于兼容（不再触发拒倒）。
+    # 倒放时长上限（秒，v1.3 起不再触发拒倒，保留用于兼容）
     REVERSE_MAX_DURATION_SECONDS: int = int(os.getenv("REVERSE_MAX_DURATION_SECONDS", "60"))
 
-    # v1.3（阶段4）新增：reverse 分段倒放的单段时长阈值（秒）。
-    # 视频时长 <= 该值时整段 reverse（单命令）；> 该值时自动分段倒放（切分→逐段reverse→
-    # concat 命令序列）。低于原 REVERSE_MAX_DURATION_SECONDS 以留编码/拼接余量。
+    # reverse 分段倒放的单段时长阈值（秒）
     REVERSE_SEGMENT_SECONDS: int = int(os.getenv("REVERSE_SEGMENT_SECONDS", "45"))
 
-    # v1.1.3 新增：Agnes 2.5 Flash 免费模型配置
-    # 注：默认域名与 .env / .env.example 保持一致（v1.3 起使用 api.agnes-ai.cn）
+    # Agnes 2.5 Flash 免费模型配置
     AGNES_API_KEY: str = os.getenv("AGNES_API_KEY", "")
     AGNES_BASE_URL: str = os.getenv("AGNES_BASE_URL", "https://api.agnes-ai.cn/v1")
 
-    # v1.2.0 新增：FFmpeg 参数 YAML 路径 + 图片上传大小限制
+    # FFmpeg 参数 YAML 路径 + 图片上传大小限制
     FFMPEG_OPS_YAML: str = os.getenv(
         "FFMPEG_OPS_YAML",
         os.path.join(os.path.dirname(__file__), "config", "operations.yaml"),
     )
     MAX_IMAGE_SIZE_MB: int = int(os.getenv("MAX_IMAGE_SIZE_MB", "10"))
 
-    # v1.2.3 新增：字幕文件上传大小限制（字幕为纯文本，默认 2MB）
+    # 字幕文件上传大小限制（字幕为纯文本）
     MAX_SUBTITLE_SIZE_MB: int = int(os.getenv("MAX_SUBTITLE_SIZE_MB", "2"))
 
-    # v1.3 新增：平台内置模型配置 YAML 路径（同 operations.yaml 目录）
+    # 平台内置模型配置 YAML 路径
     PROVIDERS_YAML: str = os.getenv(
         "PROVIDERS_YAML",
         os.path.join(os.path.dirname(__file__), "config", "providers.yaml"),
     )
 
-    # v1.3 新增：积分体系默认值（可配置，协议 V4 声明以平台配置为准）
+    # 积分体系默认值（可配置）
     # 签到每日发放积分
     CHECKIN_DAILY_CREDITS: int = int(os.getenv("CHECKIN_DAILY_CREDITS", "10"))
     # token→积分换算基准：每 CREDIT_TOKEN_BASE 个 token 折算 1 积分（向下取整）
@@ -95,8 +90,7 @@ class Settings:
     # 新用户所选模型的默认 provider_id（指向 providers.yaml 的默认免费模型）
     DEFAULT_PROVIDER_ID: str = os.getenv("DEFAULT_PROVIDER_ID", "agnes")
 
-    # v1.3.0 新增：应用日志级别（DEBUG/INFO/WARNING/ERROR，默认 INFO）。
-    # 仅作用于 app.* 日志；root 保持 INFO 抑制第三方（httpx/uvicorn 等）噪音。
+    # 应用日志级别（DEBUG/INFO/WARNING/ERROR，默认 INFO）
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
 
 

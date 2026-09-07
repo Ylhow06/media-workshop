@@ -1,18 +1,13 @@
-"""通用低层 OpenAI 兼容调用服务（v1.3）。
+"""通用低层 OpenAI 兼容调用服务。
 
-抽象边界（开发文档 §二.2.2）：本模块**只负责低层 /chat/completions 调用**，
-按 provider_id 从 provider_config 取 base_url/model_name/api_key，不做任何业务逻辑：
-- 不组装业务 user message（文件列表+描述）
-- 不解析 tool_calls 为 (operation, params)
-- 不处理计费 / 积分 / 降级
-
-上层模块（planner：plan 拆解 / 预检澄清 / 纠错 replan）复用本调用，各自处理业务语义。
+抽象边界：只负责低层 /chat/completions 调用，按 provider_id 从 provider_config 取
+base_url/model_name/api_key，不做任何业务逻辑（不组装业务消息、不解析 tool_calls、
+不处理计费/积分/降级）。上层模块（planner）复用本调用，各自处理业务语义。
 
 对外唯一入口：chat_completions(provider_id, messages, tools=None) -> LLMResult
-  LLMResult.tool_calls: 接口返回的原始 tool_calls 列表（可能为空）
-  LLMResult.usage:      dict(prompt_tokens, completion_tokens, total_tokens) | None
-                        （模型不返回 usage 时置 None，上层按免费处理）
-  LLMResult.message:    message.content 文本（无 tool_call 时可能含"暂不支持"之类）
+  LLMResult.tool_calls: 原始 tool_calls 列表（可能为空）
+  LLMResult.usage:      {prompt_tokens, completion_tokens, total_tokens} | None
+  LLMResult.message:    message.content 文本（无 tool_call 时可能含"暂不支持"）
 """
 
 from dataclasses import dataclass, field
@@ -42,11 +37,11 @@ def _truncate(text: object, limit: int = _LOG_TEXT_LIMIT) -> str:
 
 @dataclass
 class LLMResult:
-    """一次 chat/completions 的低层结果"""
+    """一次 chat/completions 调用结果"""
 
-    tool_calls: list = field(default_factory=list)   # 原始 tool_calls
-    usage: dict | None = None                        # {prompt_tokens, completion_tokens, total_tokens}
-    message: str | None = None                       # content 文本
+    tool_calls: list = field(default_factory=list)
+    usage: dict | None = None
+    message: str | None = None
 
 
 def _resolve_provider(provider_id: str):
@@ -138,7 +133,7 @@ async def chat_completions(
         msg = choice.get("message", {})
         result.tool_calls = msg.get("tool_calls", []) or []
         result.message = msg.get("content")
-    result.usage = data.get("usage")  # 无 usage 时置 None（上层按免费处理）
+    result.usage = data.get("usage")  # 无 usage 时置 None
     elapsed_ms = int((time.monotonic() - start) * 1000)
     logger.info(
         "LLM 完成 provider=%s model=%s elapsed_ms=%s usage=%s tool_calls=%s message=%s",

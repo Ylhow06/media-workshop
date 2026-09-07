@@ -1,25 +1,14 @@
-"""`upN`/`stepK` 引用解析的唯一实现（v1.3.1 S3 收口）。
+"""`upN`/`stepK` 引用解析的唯一实现。
 
-v1.3.0 起 sources 引用解析/校验散落 4 处且规则漂移：
-- `tool_mapping._parse_ref` / `_normalize_sources`（规划期规范化，含 1 起编号归一并落库）
-- `process_task._resolve_step_inputs`（执行期 ref → 实际路径 + role 类型强校验）
-- `process_task._validate_confirmed_steps`（确认快照静态强校验，S2 迁 plan_store 后复用本模块）
-- 执行侧曾用 `"前向" in str(e)` 匹配中文错误文案做链式回退（跨模块隐式契约）
+提供两类能力：
+1. `normalize_sources`：规划期把 AI 填的 sources 规范化为有序 [{role, ref}]
+2. `resolve_paths`：执行期把规范化 sources 解析为实际 input_paths
 
-本模块提供两类能力：
-1. `normalize_sources`：规划期把 AI 填的 sources 规范化为有序 [{role, ref}]（tool_mapping 用）
-2. `resolve_paths`：执行期把规范化 sources 解析为实际 input_paths（executor/process_task 用）
-
-错误一律以 `SourceError` 子类抛出（结构化类型，取代字符串匹配）：
-- `ForwardRefError`：stepK 前向/引用未产出（原"前向"文案判定点）
+错误一律以 `SourceError` 子类抛出：
+- `ForwardRefError`：stepK 前向/引用未产出
 - `OutOfRangeRefError`：upN 越界
 - `KindMismatchError`：role 与真实文件类型不符
 - `BadRefError`：ref 语法/引用形式非法
-错误 message 与 v1.3.0 逐字一致（既有测试按文案 match 断言）。
-
-设计取舍（决策，见开发文档_v1.3.1 §五.3）：阶段一保留全部行为——包括
-1 起编号归一边界（`k == allow_step_index + 1` → 最近产物）与单输入步骤前向引用回退
-（由调用方依据 `ForwardRefError` 决定是否回退链式默认，本模块只抛类型不自行回退）。
 """
 
 import logging
@@ -92,10 +81,7 @@ def parse_ref(ref: Any, upload_count: int | None, allow_step_index: int) -> tupl
         if k < 0:
             raise BadRefError(f"非法的前序输出引用: {ref}")
         if k > allow_step_index:
-            # 模型常把"紧邻上一步产物"按 1 起编号：第 N 步引用第 1 步产物写成 step1
-            # （执行层 0 起，应为 step0）。当引用号恰比已产出数多 1（即最近一个产出的
-            # 1 起编号）时归一为 0 起的最近产物，避免合法多步 plan 被误判前向引用
-            # （样本：change_speed(up0) → merge(step1, up1) 的 step1 实指 step0）。
+            # 模型常把"紧邻上一步产物"按 1 起编号（执行层 0 起），归一为最近产物
             if allow_step_index >= 0 and k == allow_step_index + 1:
                 k = allow_step_index
             else:
@@ -115,11 +101,10 @@ def _normalize_sources(
 ) -> list[dict]:
     """把 AI 填的 sources 规范化为有序 [{role, ref}]，并做结构性校验。
 
-    src_spec 语义沿用 v1.3.0 tool_mapping.ActionSpec.src：
-    - None                → 单文件操作（AI 可省略 sources，返回 []，由执行器链式补默认；
-                            显式给时须恰好 1 个，role 缺省 "main"）
-    - list[str]           → 固定多角色，顺序即 input_paths 顺序（须恰好 len(src_spec) 个）
-    - {"min": N, "kind": K} → 同类多文件（至少 N 个），role 缺省为 K
+    src_spec 语义：
+    - None                  → 单文件操作（AI 可省略 sources，返回 []；显式给时须恰好 1 个）
+    - list[str]             → 固定多角色，顺序即 input_paths 顺序
+    - {"min": N, "kind": K} → 同类多文件（至少 N 个）
     """
     if src_spec is None:
         if not raw_sources:
@@ -190,7 +175,7 @@ def normalize_sources(
     upload_count: int | None,
     allow_step_index: int = -1,
 ) -> list[dict]:
-    """规划期 sources 规范化入口（供 tool_mapping.resolve 调用，语义同 v1.3.0）。"""
+    """规划期 sources 规范化入口（供 tool_mapping.resolve 调用）。"""
     return _normalize_sources(raw_sources, src_spec, upload_count, allow_step_index)
 
 
@@ -219,8 +204,7 @@ def resolve_paths(
     Raises:
         SourceError 子类：引用越界 / 前向 / 类型不符 / 引用非法
     """
-    # sources 为空（单文件操作，AI 省略了 sources）：按线性链补默认输入
-    #   第 1 步 → 主上传文件 up0；第 N>1 步 → 上一步输出（stepN-1）
+    # sources 为空（单文件操作）：按线性链补默认输入
     if not sources:
         if step_idx == 0:
             if not upload_paths:
@@ -263,7 +247,7 @@ def resolve_paths(
             actual_kind = detect_kind(path)
         else:
             raise BadRefError(f"source 引用非法: {ref!r}")
-        # role 类型强校验（role=main 交给 _validate_inputs 的 kinds 集合校验，此处不苛求）
+        # role 类型强校验（role=main 由 build 期 _validate_inputs 兜底）
         if role != "main" and actual_kind != role:
             raise KindMismatchError(
                 f"source 类型不符：期望 {role}，实际 {actual_kind}: {path}"

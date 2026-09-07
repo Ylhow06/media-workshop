@@ -1,17 +1,15 @@
-"""参数归一化与校验（v1.3.1 F1 / §七 参数契约单一数据源）。
+"""参数归一化与校验。
 
 基于 `operations.yaml` 的 `params.schema`（operation_config.ParamSpec）：
-- `normalize(operation, params)`：规划期（tool_mapping.resolve）白名单过滤后调用。
-  只对**已声明 schema** 的操作生效（未声明的原样透传，不影响既有操作）：
-  - 丢弃自造键（记 warning——模型自造同义键的早期信号）
+- `normalize(operation, params)`：规划期白名单过滤后调用，对已声明 schema 的操作生效
+  - 丢弃自造键（记录 warning）
   - enum 值归一化：小写化 + `-`/空格 → `_` + 中文别名（aliases）
-  - 可选参数缺省：schema 声明 default 且缺省时填充
-  - 值无法识别 → 抛 `InvalidParamError`（不再静默兜底，决策 7）
-- `get_value` / `require`：builder 消费统一入口。缺省合法返回默认；值非法直接抛错
-  （移除 ffmpeg_service 中"未收录 → 静默 bottom_right"的兜底）。
+  - 可选参数缺省填充（schema 声明 default 时）
+  - 值无法识别 → 抛 `InvalidParamError`
+- `get_value` / `require`：builder 消费统一入口，非法值直接抛错
 
 启动 fail-fast：声明了 `position` enum 的操作，其 values 必须与
-`globals.filters.overlay_positions` 键一致（C1 根因的直接防线）。
+`globals.filters.overlay_positions` 键一致。
 """
 
 import logging
@@ -131,20 +129,15 @@ for _op_name, _op_spec in ops_config.operations.items():
 
 
 def validate_param_contract() -> None:
-    """启动期交叉校验（开发文档_v1.3.1 §7.4 #1/#2）。
+    """启动期交叉校验。
 
-    由 `tool_mapping` 模块加载完成后调用（本模块被 tool_mapping import，须等其就绪）。
-    23 个操作的 params.schema 已全量补齐，此处为**全量校验**（无 guard）：
-    任何带 list 白名单的 action，其白名单键必须已声明；prompts 枚举必须与 values 一致。
-
+    由 `tool_mapping` 模块加载完成后调用。
     - #1：tool_mapping 白名单键 ⊆ operations.yaml params.schema 键
-      （防「白名单放行的键在契约里漏声明」→ 又回到参数无人校验）
     - #2：prompts.TOOLS 中与 schema 同键的 enum == operations.yaml values
-      （防「模型看到的枚举与后端认的枚举漂移」）
     """
     from app.services import prompts, tool_mapping  # 延迟 import 防环
 
-    # #1 tool_mapping 白名单键 ⊆ operations.yaml params.schema（全量）
+    # tool_mapping 白名单键 ⊆ operations.yaml params.schema（全量）
     for tool, actions in tool_mapping.MAPPING.items():
         for action, spec in actions.items():
             if not isinstance(spec.filter, list):     # None/自定义 callable 不在白名单语义内
@@ -158,7 +151,7 @@ def validate_param_contract() -> None:
                     f"未在 operations.yaml {spec.operation}.params.schema 声明（启动中止）"
                 )
 
-    # #2 prompts.TOOLS 枚举参数与 schema values 一致（全量）
+    # prompts.TOOLS 枚举参数与 schema values 一致（全量）
     for td in prompts.TOOLS:
         fn = (td or {}).get("function", {}) or {}
         tool = fn.get("name")

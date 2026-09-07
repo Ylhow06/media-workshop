@@ -69,13 +69,13 @@ class OutputExtSpec(BaseModel):
 
 
 class ParamSpec(BaseModel):
-    """单个参数的契约声明（v1.3.1 F1 / §七）：
+    """单个参数的契约声明：
     - type: 参数类型（enum 时 values 必填）
     - label: 中文名（缺参澄清 / 展示）
     - values: enum 允许值（与 builder / prompts 消费一致）
     - default: 缺省值（可选参数缺省时填充）
-    - aliases: 别名 → 规范值（分隔符/中文口语归一，C1 修复）
-    - input / options: 澄清表单形态（input=select 时给 options）
+    - aliases: 别名 → 规范值（分隔符/中文口语归一）
+    - input / options: 澄清表单形态
     """
     type: Literal["string", "number", "integer", "enum"] = "string"
     label: str | None = None
@@ -93,7 +93,7 @@ class ParamSpec(BaseModel):
 
 
 class ParamRequirement(BaseModel):
-    """必填参数声明 + 参数契约 fields（v1.3.0 必填；v1.3.1 F1 增 fields）：
+    """必填参数声明 + 参数契约 fields：
     - required: 键必须存在且非空（空串视为缺失）
     - any_of:   每组至少提供其中一项（如 compress 的 quality | target_size_mb）
     - fields:   参数契约（类型/枚举/默认/别名/中文名），供 param_spec 归一化与校验。
@@ -148,7 +148,6 @@ class FiltersSpec(BaseModel):
     concat_audio: str
     amix: str
     scale_fit: str
-    # v1.2.2 新增
     enhance: str
     pitch_shift: str
 
@@ -180,7 +179,6 @@ class GlobalsSpec(BaseModel):
     watermark: WatermarkSpec
     image_watermark: ImageWatermarkSpec
     filters: FiltersSpec
-    # v1.2.2 新增
     enhance_strength: dict[str, EnhanceStrengthSpec]
     denoise_audio: DenoiseAudioSpec
     denoise_video: DenoiseVideoSpec
