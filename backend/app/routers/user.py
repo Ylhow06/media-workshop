@@ -14,6 +14,7 @@ from app.routers.auth import _check_agreement_status
 from app.schemas.auth import UserInfo
 from app.schemas.credit import ProviderSwitchRequest, ProviderSwitchResponse
 from app.services.provider_config import providers_config
+from app.services.provider_resolver import can_select
 
 router = APIRouter(prefix="/api/user", tags=["用户"])
 
@@ -120,12 +121,13 @@ async def switch_provider(
 
     Raises:
         404: provider 不存在
-        503: provider 未启用/无可用 Key
+        503: provider 未启用/无可用 Key（v1.3.1 阶段二起含余额不足不可选 C2）
     """
     spec = providers_config.get_provider(req.provider_id)
     if spec is None:
         raise HTTPException(status_code=404, detail=f"模型不存在: {req.provider_id}")
-    if not spec.enabled or not spec.api_key.strip():
+    # v1.3.1 S1：可用性判定统一走 provider_resolver.can_select（阶段二追加余额判定）
+    if not can_select(user, spec):
         raise HTTPException(status_code=503, detail=f"模型暂不可用: {req.provider_id}")
 
     user.provider_id = spec.provider_id

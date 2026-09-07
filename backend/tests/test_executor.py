@@ -17,11 +17,20 @@ import uuid
 import pytest
 from unittest.mock import patch, AsyncMock
 
+import app.services.executor as ex
 import app.tasks.process_task as pt
 from tests.conftest import TestSessionLocal
 from app.config import settings
 from app.models.user import User
 from app.models.task import Task
+from app.services.provider_config import ProviderSpec
+
+
+# 执行器用例统一 mock 的生效 provider（避免依赖 providers.yaml 的真实 Key/余额）
+_PLAN_SPEC = ProviderSpec(
+    name="测试模型", provider_id="agnes", base_url="http://test.local/v1",
+    api_key="sk-test", model_name="test-model", is_free=True,
+)
 
 
 def _touch(path):
@@ -78,10 +87,10 @@ class TestExecutorLoop:
         steps = [{"operation": "trim", "params": {"duration": "5s"},
                   "sources": [{"role": "main", "ref": "up0"}]}]
 
-        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
-                with patch.object(pt, "build_ffmpeg_command", new=AsyncMock(side_effect=self._mock_build)):
-                    with patch.object(pt, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
+                with patch.object(ex, "build_ffmpeg_command", new=AsyncMock(side_effect=self._mock_build)):
+                    with patch.object(ex, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
                         await pt.process_media_task({"redis": AsyncMock()}, task_id)
 
         task = db_session.query(Task).filter_by(task_id=task_id).first()
@@ -111,10 +120,10 @@ class TestExecutorLoop:
             captured.append((input_paths, prefix, operation, out))
             return [["ffmpeg", "-y", "-i", input_paths[0], out]], out, []
 
-        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
-                with patch.object(pt, "build_ffmpeg_command", new=AsyncMock(side_effect=build_track)):
-                    with patch.object(pt, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
+                with patch.object(ex, "build_ffmpeg_command", new=AsyncMock(side_effect=build_track)):
+                    with patch.object(ex, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
                         await pt.process_media_task({"redis": AsyncMock()}, task_id)
 
         assert len(captured) == 2
@@ -169,10 +178,10 @@ class TestExecutorLoop:
             captured.append((list(input_paths), prefix, operation, out))
             return [["ffmpeg", "-y"] + [x for _i, p in enumerate(input_paths) for x in ("-i", p)] + [out]], out, []
 
-        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
-                with patch.object(pt, "build_ffmpeg_command", new=AsyncMock(side_effect=build_track)):
-                    with patch.object(pt, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
+                with patch.object(ex, "build_ffmpeg_command", new=AsyncMock(side_effect=build_track)):
+                    with patch.object(ex, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
                         await pt.process_media_task({"redis": AsyncMock()}, task_id)
 
         assert len(captured) == 2
@@ -220,10 +229,10 @@ class TestExecutorLoop:
             captured.append((list(input_paths), prefix, operation, out))
             return [["ffmpeg", "-y"] + [x for _i, p in enumerate(input_paths) for x in ("-i", p)] + [out]], out, []
 
-        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
-                with patch.object(pt, "build_ffmpeg_command", new=AsyncMock(side_effect=build_track)):
-                    with patch.object(pt, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
+                with patch.object(ex, "build_ffmpeg_command", new=AsyncMock(side_effect=build_track)):
+                    with patch.object(ex, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
                         await pt.process_media_task({"redis": AsyncMock()}, task_id)
 
         assert len(captured) == 2
@@ -251,11 +260,11 @@ class TestExecutorLoop:
             _touch(out)
             return [["ffmpeg", "-y", "-i", input_paths[0], out]], out, []
 
-        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
-                with patch.object(pt, "replan_operation", new=AsyncMock(return_value=replan_steps)):
-                    with patch.object(pt, "build_ffmpeg_command", new=AsyncMock(side_effect=build_flaky)):
-                        with patch.object(pt, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
+                with patch.object(ex, "replan_operation", new=AsyncMock(return_value=replan_steps)):
+                    with patch.object(ex, "build_ffmpeg_command", new=AsyncMock(side_effect=build_flaky)):
+                        with patch.object(ex, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
                             await pt.process_media_task({"redis": AsyncMock()}, task_id)
 
         task = db_session.query(Task).filter_by(task_id=task_id).first()
@@ -267,12 +276,12 @@ class TestExecutorLoop:
         task_id, _ = _create_task(db_session)
         steps = [{"operation": "bad_op", "params": {}}]
 
-        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
-                with patch.object(pt, "replan_operation", new=AsyncMock(return_value=steps)):
-                    with patch.object(pt, "build_ffmpeg_command", new=AsyncMock(
+                with patch.object(ex, "replan_operation", new=AsyncMock(return_value=steps)):
+                    with patch.object(ex, "build_ffmpeg_command", new=AsyncMock(
                             side_effect=ValueError("总是不支持"))):
-                        with patch.object(pt, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
+                        with patch.object(ex, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))):
                             await pt.process_media_task({"redis": AsyncMock()}, task_id)
 
         task = db_session.query(Task).filter_by(task_id=task_id).first()
@@ -310,9 +319,9 @@ class TestExecutorLoop:
             _touch(cmd[-1])
             return True, ""
 
-        with patch.object(pt, "_resolve_effective_provider_id", return_value="agnes"):
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
             with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
-                with patch.object(pt, "run_ffmpeg", side_effect=fake_run):
+                with patch.object(ex, "run_ffmpeg", side_effect=fake_run):
                     # 不 patch build_ffmpeg_command → 走真实白名单
                     await pt.process_media_task({"redis": AsyncMock()}, task_id)
 
@@ -327,48 +336,3 @@ class TestExecutorLoop:
         out = f"{output_dir}/{prefix}.mp4"
         _touch(out)
         return [["ffmpeg", "-y", "-i", input_paths[0], out]], out, []
-
-
-class TestProviderResolution:
-    """provider 解析与降级（真实逻辑，不 mock）"""
-
-    def _make_user(self, db_session, provider_id):
-        u = User(openid=f"prov_{uuid.uuid4().hex}", nickname="p", provider_id=provider_id)
-        db_session.add(u)
-        db_session.commit()
-        db_session.refresh(u)
-        return u
-
-    def _make_task(self, db_session, user_id):
-        t = Task(user_id=user_id, task_id=uuid.uuid4().hex,
-                 original_filename="a.mp4", file_size=1, input_path="/x/a.mp4",
-                 task_description="t", status="pending")
-        db_session.add(t)
-        db_session.commit()
-        db_session.refresh(t)
-        return t
-
-    def test_default_used_when_user_provider_missing(self, db_session):
-        """user.provider_id 为 None → 落到 DEFAULT_PROVIDER_ID 且可解析"""
-        u = User(openid=f"prov_none_{uuid.uuid4().hex}", nickname="p", provider_id=None)
-        db_session.add(u)
-        db_session.commit()
-        db_session.refresh(u)
-        t = self._make_task(db_session, u.id)
-        pid = pt._resolve_effective_provider_id(db_session, t)
-        assert pid is not None
-
-    def test_valid_provider_resolves(self, db_session):
-        """provider 有效 → 返回该 provider_id"""
-        u = self._make_user(db_session, "agnes")
-        t = self._make_task(db_session, u.id)
-        pid = pt._resolve_effective_provider_id(db_session, t)
-        assert pid == "agnes"
-
-    def test_unknown_provider_falls_back_to_default(self, db_session):
-        """provider 不存在 → 降级默认免费（agnes）"""
-        u = self._make_user(db_session, "no_such_provider_zzz")
-        t = self._make_task(db_session, u.id)
-        pid = pt._resolve_effective_provider_id(db_session, t)
-        # 默认免费 provider 应为 agnes（providers.yaml is_default）
-        assert pid == "agnes"

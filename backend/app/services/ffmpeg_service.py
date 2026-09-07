@@ -19,6 +19,7 @@ from fractions import Fraction
 from typing import Any
 
 from app.config import settings
+from app.services import param_spec
 from app.services.operation_config import ops_config
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -294,7 +295,10 @@ def _build_add_watermark(input_paths: list[str], output_path: str, params: dict)
         # 缺 text 属规划类错误（此前直接 params["text"] 抛 KeyError → 被当系统异常）
         raise ValueError("文字水印缺少文字内容（text），请补充要添加的文字")
     text = text.strip()
-    position = params.get("position", "bottom_right")
+    # v1.3.1 F1：位置经 param_spec 读取（schema 默认/别名归一；非法值抛错，不静默回退）
+    position = param_spec.get_value(
+        "add_watermark", params, "position", default="bottom_right"
+    )
     font_size = params.get("font_size", ops_config.globals.watermark.default_font_size)
 
     has_cjk = any('\u4e00' <= c <= '\u9fff' for c in text)
@@ -304,9 +308,7 @@ def _build_add_watermark(input_paths: list[str], output_path: str, params: dict)
     _render_watermark_image(text, font_path, font_size, wm_path)
 
     margin = ops_config.globals.watermark.margin
-    pos_expr = ops_config.globals.filters.overlay_positions.get(position)
-    if pos_expr is None:
-        pos_expr = ops_config.globals.filters.overlay_positions["bottom_right"]
+    pos_expr = ops_config.globals.filters.overlay_positions[position]
     overlay = pos_expr.format(margin=margin)
 
     return (
@@ -673,7 +675,10 @@ async def _build_add_image_watermark(
     if detect_kind(image_path) != "image":
         raise ValueError(f"add_image_watermark 第二输入非图片文件: {image_path}")
 
-    position = params.get("position", "bottom_right")
+    # v1.3.1 F1：位置经 param_spec 读取（schema 默认/别名归一；非法值抛错，不静默回退）
+    position = param_spec.get_value(
+        "add_image_watermark", params, "position", default="bottom_right"
+    )
     scale = float(params.get("scale", ops_config.globals.image_watermark.default_scale))
     lo, hi = ops_config.globals.image_watermark.scale_range
     scale = max(lo, min(hi, scale))
@@ -683,9 +688,7 @@ async def _build_add_image_watermark(
     target_w = _even(int(vw * scale))
 
     margin = ops_config.globals.watermark.margin
-    pos_expr = ops_config.globals.filters.overlay_positions.get(position)
-    if pos_expr is None:
-        pos_expr = ops_config.globals.filters.overlay_positions["bottom_right"]
+    pos_expr = ops_config.globals.filters.overlay_positions[position]
     overlay = pos_expr.format(margin=margin)
 
     return [

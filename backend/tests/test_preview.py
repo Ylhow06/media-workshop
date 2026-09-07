@@ -107,23 +107,26 @@ class TestPreviewPlan:
 
 
 class TestPreviewProviderResolution:
-    """router 的 provider 解析（复用真实 providers_config）"""
+    """preview 的 provider 解析（v1.3.1 F2 起统一走 provider_resolver.resolve_for_call，
+    含积分闸门；复用真实 providers_config）"""
 
     def _user(self, provider_id):
-        return SimpleNamespace(provider_id=provider_id)
+        return SimpleNamespace(provider_id=provider_id, credits=100)
 
     def test_valid_provider(self):
-        from app.routers.task import _resolve_preview_provider
-        assert _resolve_preview_provider(self._user("agnes")) == "agnes"
+        from app.services.provider_resolver import resolve_for_call
+        spec = resolve_for_call(self._user("agnes"))
+        assert spec is not None and spec.provider_id == "agnes"
 
     def test_none_falls_to_default(self):
-        from app.routers.task import _resolve_preview_provider
-        pid = _resolve_preview_provider(self._user(None))
-        assert pid is not None
+        from app.services.provider_resolver import resolve_for_call
+        spec = resolve_for_call(self._user(None))
+        assert spec is not None
 
     def test_unknown_falls_back_default(self):
-        from app.routers.task import _resolve_preview_provider
-        assert _resolve_preview_provider(self._user("bad_provider_zzz")) == "agnes"
+        from app.services.provider_resolver import resolve_for_call
+        spec = resolve_for_call(self._user("bad_provider_zzz"))
+        assert spec is not None and spec.provider_id == "agnes"
 
 
 # ─── plan_operation 对"AI 偶发只回文字、无 tool_call"的纠正重试（方案①） ───

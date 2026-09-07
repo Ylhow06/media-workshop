@@ -1,6 +1,17 @@
-"""plan 操作类型 → 中文名测试（v1.3.0 C，简化版：仅翻译操作类型）"""
+"""operation/参数中文名测试（v1.3.1 S6：由 test_step_describe 迁入 operation_labels）。
 
-from app.services.step_describe import describe_plan, describe_step, operation_name
+- operation_name / describe_step / describe_plan：沿用原用例
+- param_label / param_input_meta：缺参澄清文案用（收口自 planner 三份字典）
+- 覆盖度：import 即触发「operation_labels 覆盖 ops_config.operations 全集」fail-fast
+"""
+
+from app.services.operation_labels import (
+    describe_plan,
+    describe_step,
+    operation_name,
+    param_input_meta,
+    param_label,
+)
 
 
 class TestOperationName:
@@ -42,3 +53,23 @@ class TestDescribeStep:
             {"operation": "change_speed", "params": {"speed": 2.0}},
         ]}
         assert describe_plan(plan) == ["合并视频", "变速"]
+
+
+class TestParamLabel:
+    def test_known_labels(self):
+        assert param_label("text") == "水印文字内容"
+        assert param_label("speed") == "倍速"
+        assert param_label("output_format") == "目标格式"
+
+    def test_unknown_fallback(self):
+        assert param_label("future_key") == "future_key"
+
+
+class TestParamInputMeta:
+    def test_select_params_have_options(self):
+        assert param_input_meta("output_format")["input"] == "select"
+        assert param_input_meta("quality")["options"] == ["low", "medium", "high"]
+
+    def test_default_text(self):
+        meta = param_input_meta("future_key")
+        assert meta == {"input": "text", "options": None}

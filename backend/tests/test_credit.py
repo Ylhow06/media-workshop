@@ -13,7 +13,7 @@ import pytest
 
 from app.models.user import User
 from app.models.credit_transaction import CreditTransaction
-from app.services import credit_service
+from app.services import credit_service, provider_resolver
 from app.services.provider_config import ProviderSpec
 
 FREE_SPEC = ProviderSpec(
@@ -121,12 +121,12 @@ class TestEstimate:
 class TestDowngradeJudge:
     def test_free_never_insufficient(self):
         u = User(openid="x", credits=-5)
-        assert credit_service.is_paid_and_insufficient(u, FREE_SPEC) is False
+        assert provider_resolver.is_paid_and_insufficient(u, FREE_SPEC) is False
 
     def test_paid_insufficient_when_low(self):
         u = User(openid="x", credits=0)
-        assert credit_service.is_paid_and_insufficient(u, PAID_SPEC) is True
+        assert provider_resolver.is_paid_and_insufficient(u, PAID_SPEC) is True
 
     def test_paid_sufficient(self):
         u = User(openid="x", credits=100)
-        assert credit_service.is_paid_and_insufficient(u, PAID_SPEC) is False
+        assert provider_resolver.is_paid_and_insufficient(u, PAID_SPEC) is False

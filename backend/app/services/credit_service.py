@@ -13,6 +13,7 @@
 
 import logging
 from datetime import datetime
+from typing import Callable
 
 from sqlalchemy.orm import Session
 
@@ -125,14 +126,28 @@ def deduct_usage(
     return amount
 
 
-def is_paid_and_insufficient(user: User, provider: ProviderSpec) -> bool:
-    """是否「付费 provider 且余额不足」，用于拆 plan 前降级免费。
+def make_usage_hook(
+    db: Session,
+    user_id: int,
+    provider: ProviderSpec,
+    task_id: str | None = None,
+) -> Callable[[dict], None]:
+    """构造 LLM usage 计费回调（计费唯一入口，v1.3.1 S1 收口）。
 
-    免费 provider 恒不触发；付费 provider 当余额 <= CREDIT_DOWNGRADE_THRESHOLD 时触发。
+    替换 process_task / routers.task 里各自维护的 `_on_usage`：
+    - 每次 LLM 调用返回 usage 时按 usage×credit_multiplier 扣分（免费/无 usage 不扣）
+    - 计费失败只记日志，**不阻断**主流程（llm_service 对 on_usage 的抛错再抛因此不会触发）
     """
-    if provider.is_free:
-        return False
-    return (user.credits or 0) <= settings.CREDIT_DOWNGRADE_THRESHOLD
+    def _hook(usage: dict) -> None:
+        try:
+            deduct_usage(db, user_id, provider, usage, task_id=task_id)
+        except Exception as e:
+            logger.warning(
+                "usage 计费失败 user=%s provider=%s task=%s: %s",
+                user_id, provider.provider_id, task_id, e,
+            )
+
+    return _hook
 
 
 def list_transactions(db: Session, user_id: int, limit: int = 50) -> list[CreditTransaction]:

@@ -1,9 +1,10 @@
-"""通用 tool → 底层 operation 的映射 + 参数过滤（v1.3 / 阶段5；v1.3 sources 重构）。
+"""通用 tool → 底层 operation 的映射 + 参数过滤（v1.3 / 阶段5；v1.3.0 sources 重构）。
 
 背景：AI 可见的 tool 从 23 个细粒度合并为 8 个通用 tool（prompts.TOOLS）。
 执行层（ffmpeg_service 的 23 个 builder + operations.yaml）保持不变。
 本模块在 planner 拆 plan 时，把 AI 返回的「通用 tool + action + params」解析回
-底层 operation 与「按 action 白名单过滤后的 params」，并规范化/校验 sources。
+底层 operation 与「按 action 白名单过滤后的 params」；sources 的规范化/校验
+统一委托 `source_resolver`（v1.3.1 S3 收口，错误以 SourceError 子类抛出）。
 
 设计（开发文档 §五 + v1.3 sources 重构设计）：
 - MAPPING[tool][action] = ActionSpec(operation, filter, src)
@@ -17,7 +18,8 @@
   - source_ctx: {"upload_count": int}，用于校验 upN 越界
   - sources: 规范化后的有序引用列表，如 [{"role":"video","ref":"step0"},{"role":"audio","ref":"up1"}]
     ref 命名空间：upN = 第 N 个上传文件（0 起，同文件列表行号）；stepK = 第 K 步输出（前序）
-  - 结构性校验在 resolve 做；kind 强校验与 ref→路径解析在执行器做（stepK 指向运行中输出）
+  - 结构性校验在 source_resolver.normalize_sources 做；kind 强校验与 ref→路径解析在执行器做
+    （stepK 指向运行中输出，resolve_paths 在 executor）
 - resolve 不再透传 file_indices / video_index / audio_index / image_index / subtitle_index
   到 params；这些位置语义改由 sources 表达（决策 6/7）
 - 启动 fail-fast：23 个 operation 每个都能被某个 tool+action 映射到（防漏）
@@ -25,6 +27,9 @@
 
 from dataclasses import dataclass
 from typing import Callable, Union
+
+from app.services.param_spec import normalize as normalize_params
+from app.services.source_resolver import normalize_sources
 
 # 无参 / 同名白名单 / 自定义 三类参数过滤器
 ParamFilter = Union[None, list[str], Callable[[dict], dict]]
@@ -124,138 +129,10 @@ MAPPING: dict[str, dict[str, ActionSpec]] = {
 }
 
 
-# ═══════════════════════════ sources 解析与校验 ═══════════════════════════
-
-class SourceSpecError(ValueError):
-    """sources 结构性/引用错误。"""
-
-
-def _parse_ref(ref: str, upload_count: int | None, allow_step_index: int) -> tuple[str, int]:
-    """解析单个 ref（'upN' / 'stepK'），校验范围。
-
-    Args:
-        ref: 原始引用串
-        upload_count: 上传文件总数（校验 upN 越界；None 表示未知，跳过上界检查）
-        allow_step_index: 当前允许引用的最大前序步下标（stepK <= allow_step_index）
-            （stepK 前向/自引用由调用方按进度约束，此处传允许的最大 K）
-    Returns:
-        (kind, index)：kind ∈ {"up","step"}
-    """
-    if not isinstance(ref, str):
-        raise SourceSpecError(f"sources ref 必须是字符串: {ref!r}")
-    if ref.startswith("up"):
-        try:
-            n = int(ref[2:])
-        except ValueError:
-            raise SourceSpecError(f"非法的上传文件引用: {ref}")
-        if n < 0:
-            raise SourceSpecError(f"非法的上传文件引用: {ref}")
-        if upload_count is not None and n >= upload_count:
-            raise SourceSpecError(f"上传文件引用越界: {ref}（共 {upload_count} 个）")
-        return "up", n
-    if ref.startswith("step"):
-        try:
-            k = int(ref[4:])
-        except ValueError:
-            raise SourceSpecError(f"非法的前序输出引用: {ref}")
-        if k < 0:
-            raise SourceSpecError(f"非法的前序输出引用: {ref}")
-        if k > allow_step_index:
-            # 模型常把"紧邻上一步产物"按 1 起编号：第 N 步引用第 1 步产物写成 step1
-            # （执行层 0 起，应为 step0）。当引用号恰比已产出数多 1（即最近一个产出的
-            # 1 起编号）时归一为 0 起的最近产物，避免合法多步 plan 被误判前向引用
-            # （样本：change_speed(up0) → merge(step1, up1) 的 step1 实指 step0）。
-            if allow_step_index >= 0 and k == allow_step_index + 1:
-                k = allow_step_index
-            else:
-                raise SourceSpecError(f"前序输出引用越界/前向引用: {ref}（最多引用已执行到第 {allow_step_index} 步）")
-        return "step", k
-    raise SourceSpecError(f"未知的 source 引用（须为 upN 或 stepK）: {ref}")
-
-
-def _normalize_sources(
-    raw_sources: object,
-    src_spec: SourceSpec,
-    upload_count: int,
-    allow_step_index: int = -1,
-) -> list[dict]:
-    """把 AI 填的 sources 规范化为有序 [{role, ref}]，并做结构性校验。
-
-    Args:
-        raw_sources: AI 填的 sources（list 或 None）
-        src_spec: ActionSpec.src（None=单文件；list=固定角色；dict=同类多文件）
-        upload_count: 上传文件总数
-        allow_step_index: 当前可引用的最大前序步（本步处理前已成功步数 -1）
-    Returns:
-        规范化 sources 列表
-    """
-    # 单文件操作：AI 可省略 sources → 返回空列表，由执行器按链式规则补默认输入：
-    #   第 1 步 = 主上传文件 up0；第 N>1 步 = 上一步输出（线性链继续，无需 AI 写 stepK）。
-    #   AI 显式给 ref 时须为 1 个（可引用上传 upN 或前序 stepK）。
-    #   ★ 单文件步骤的 stepK 做语法/上传越界校验即可（_parse_ref 允许紧邻前序的 1 起编号
-    #     归一到 0 起）；真正的可解析性由执行器 _resolve_step_inputs 判定，
-    #     单输入步骤遇前向引用会回退链式默认。
-    if src_spec is None:
-        if not raw_sources:
-            return []
-        if not isinstance(raw_sources, list) or len(raw_sources) != 1:
-            raise SourceSpecError("单文件操作 sources 应只引用 1 个文件")
-        item = raw_sources[0]
-        if isinstance(item, dict):
-            ref = item.get("ref", "")
-            kind, n = _parse_ref(ref, upload_count, allow_step_index=10**9)
-            return [{"role": item.get("role", "main"), "ref": f"{kind}{n}"}]
-        if isinstance(item, str):
-            kind, n = _parse_ref(item, upload_count, allow_step_index=10**9)
-            return [{"role": "main", "ref": f"{kind}{n}"}]
-        raise SourceSpecError(f"单文件操作 sources 元素非法: {item!r}")
-
-    # 固定多角色：role 列表即 input_paths 位置语义
-    if isinstance(src_spec, list):
-        if not raw_sources:
-            raise SourceSpecError(
-                f"该操作需 {len(src_spec)} 个输入，但未提供 sources")
-        if not isinstance(raw_sources, list) or len(raw_sources) != len(src_spec):
-            raise SourceSpecError(
-                f"该操作需 {len(src_spec)} 个输入（角色 {src_spec}），实际 {raw_sources!r}")
-        out = []
-        for role, item in zip(src_spec, raw_sources):
-            if isinstance(item, dict):
-                ref = item.get("ref")
-                kind, n = _parse_ref(ref, upload_count, allow_step_index)
-                given_role = item.get("role", role)
-                if given_role != role:
-                    raise SourceSpecError(
-                        f"sources 角色不符：位置 {role} 给了 {given_role}")
-                out.append({"role": role, "ref": f"{kind}{n}"})
-            elif isinstance(item, str):
-                kind, n = _parse_ref(item, upload_count, allow_step_index)
-                out.append({"role": role, "ref": f"{kind}{n}"})
-            else:
-                raise SourceSpecError(f"sources 元素非法: {item!r}")
-        return out
-
-    # 同类多文件（merge/mix）：min + kind
-    if isinstance(src_spec, dict):
-        minimum = int(src_spec.get("min", 2))
-        kind = src_spec.get("kind")
-        if not raw_sources or not isinstance(raw_sources, list) or len(raw_sources) < minimum:
-            raise SourceSpecError(
-                f"该操作至少需 {minimum} 个同类型输入，实际 {raw_sources!r}")
-        out = []
-        for item in raw_sources:
-            if isinstance(item, dict):
-                ref = item.get("ref")
-                knd, n = _parse_ref(ref, upload_count, allow_step_index)
-                out.append({"role": item.get("role", kind), "ref": f"{knd}{n}"})
-            elif isinstance(item, str):
-                knd, n = _parse_ref(item, upload_count, allow_step_index)
-                out.append({"role": kind, "ref": f"{knd}{n}"})
-            else:
-                raise SourceSpecError(f"sources 元素非法: {item!r}")
-        return out
-
-    raise SourceSpecError(f"内部错误：未知的 src_spec {src_spec!r}")
+# ═══════════════════════════ sources 解析（v1.3.1 S3 收口） ═══════════════════════════
+# 引用解析/规范化统一在 source_resolver（parse_ref / normalize_sources / resolve_paths），
+# 错误为 SourceError 子类（ForwardRefError / OutOfRangeRefError / BadRefError 等），
+# 取代 v1.3.0 曾依赖的中文错误文案跨模块匹配（"前向" in str(e)）。
 
 
 # ═══════════════════════════ 解析 ═══════════════════════════
@@ -282,7 +159,7 @@ def resolve(
         (operation, operation_params, sources)
 
     Raises:
-        ValueError: tool/action 非法，或 action 所需必填参数缺失 / sources 非法
+        ValueError / SourceError: tool/action 非法，或 action 所需必填参数缺失 / sources 非法
     """
     upload_count = (source_ctx or {}).get("upload_count")
     tool_specs = MAPPING.get(tool)
@@ -306,7 +183,10 @@ def resolve(
         except Exception as e:
             raise ValueError(f"tool[{tool}].{action} 参数构造失败: {e}") from e
 
-    sources = _normalize_sources(raw_sources, spec.src, upload_count, allow_step_index)
+    sources = normalize_sources(raw_sources, spec.src, upload_count, allow_step_index)
+    # v1.3.1 F1：已声明 params.schema 的操作做参数归一化（enum 别名/缺省/自造键丢弃），
+    # 非法 enum 值在此抛 InvalidParamError（早失败，不静默兜底）
+    op_params = normalize_params(spec.operation, op_params)
     return spec.operation, op_params, sources
 
 

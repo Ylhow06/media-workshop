@@ -28,8 +28,9 @@ from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.tasks import get_arq_pool
 from app.services.ffmpeg_service import detect_kind
 from app.services import credit_service
+from app.services.plan_store import store_plan, total_steps as plan_total_steps
 from app.services.planner import preview_plan
-from app.services.provider_config import providers_config
+from app.services.provider_resolver import resolve_for_call
 
 
 def _path_normalize(p: str) -> str:
@@ -106,28 +107,6 @@ def _get_result_ext(task: Task) -> str | None:
     return os.path.splitext(task.result_path)[1].lstrip(".").lower() or None
 
 
-def _get_plan_total_steps(task: Task) -> int | None:
-    """从 task.plan（JSON 文本）解析总步数；无 plan 或无 steps 返回 None"""
-    if not task.plan:
-        return None
-    try:
-        plan = json.loads(task.plan)
-        steps = plan.get("steps") if isinstance(plan, dict) else None
-        return len(steps) if isinstance(steps, list) else None
-    except json.JSONDecodeError:
-        return None
-
-
-def _store_preview_plan(task: Task, preview_plan: list | None) -> None:
-    if not preview_plan or not isinstance(preview_plan, list) or not preview_plan:
-        return
-    task.plan = json.dumps({"steps": preview_plan}, ensure_ascii=False)
-    if len(preview_plan) == 1:
-        step0 = preview_plan[0] if isinstance(preview_plan[0], dict) else {}
-        task.operation_type = step0.get("operation")
-        task.ai_params = json.dumps(step0.get("params", {}), ensure_ascii=False)
-
-
 def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
     """读取 task_files 记录（多文件任务）；单文件任务返回 [主文件]。"""
     stmt = select(TaskFile).where(TaskFile.task_id == task.task_id).order_by(TaskFile.seq)
@@ -151,18 +130,6 @@ def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
 router = APIRouter(prefix="/api/tasks", tags=["任务管理"])
 
 
-def _resolve_preview_provider(user: User) -> str | None:
-    """按 user.provider_id 解析生效 provider_id（不可用降级默认免费）。"""
-    pid = user.provider_id or settings.DEFAULT_PROVIDER_ID
-    spec = providers_config.get_provider(pid)
-    if spec and spec.enabled and spec.api_key.strip():
-        return pid
-    default = providers_config.get_default()
-    if default and default.enabled and default.api_key.strip():
-        return default.provider_id
-    return None
-
-
 @router.post("/preview", response_model=TaskPreviewResponse)
 async def preview_task(
     req: TaskPreviewRequest,
@@ -175,18 +142,12 @@ async def preview_task(
     - 信息齐全 → 返回 type=plan + steps（底层 operation 列表，仅预览用）
     - 预检也是 LLM 调用，按 provider 倍率扣分（阶段7，付费模型才扣）
     """
-    provider_id = _resolve_preview_provider(user)
-    if provider_id is None:
+    # v1.3.1 F2：选模型唯一入口 provider_resolver（统一含积分闸门——余额不足降级默认免费）。
+    spec = resolve_for_call(user)
+    if spec is None:
         raise HTTPException(status_code=503, detail="AI 服务暂不可用，请稍后再试")
-    spec = providers_config.get_provider(provider_id)
-
-    def _on_usage(usage: dict) -> None:
-        try:
-            if spec is not None:
-                credit_service.deduct_usage(db, user.id, spec, usage)
-        except Exception:
-            # 计费失败不阻断预检
-            pass
+    # 计费回调唯一入口：失败只记日志、不阻断预检
+    on_usage = credit_service.make_usage_hook(db, user.id, spec)
 
     # v1.3：预检前已上传文件，解析 file_ids → 磁盘文件名清单（供 LLM 读到文件，减少无谓澄清）
     filenames: list[str] = []
@@ -198,7 +159,8 @@ async def preview_task(
 
     try:
         result = await preview_plan(
-            provider_id, req.description, filenames, req.clarify_history, on_usage=_on_usage
+            spec.provider_id, req.description, filenames, req.clarify_history,
+            on_usage=on_usage,
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
@@ -215,13 +177,10 @@ async def create_task(
     db: Session = Depends(get_db),
 ):
     """提交处理任务（v1.3）：按 user.provider_id 校验可用模型 → 创建任务 + task_files → 入队 arq"""
-    # 1. 服务可用性校验（v1.3：按 user.provider_id 选模型，不再读 APIKey。
-    #    实际模型由 process_task 运行时解析；此处仅确认至少一个可用模型可放行）
-    pid = user.provider_id or settings.DEFAULT_PROVIDER_ID
-    spec = providers_config.get_provider(pid)
-    if not (spec and spec.enabled and spec.api_key.strip()):
-        spec = providers_config.get_default()
-    if not (spec and spec.enabled and spec.api_key.strip()):
+    # 1. 服务可用性校验（v1.3.1 F2：选模型唯一入口 provider_resolver）。
+    #    统一含积分闸门：余额不足时 resolve_for_call 返回默认免费模型（仍非 None 放行），
+    #    仅当连默认免费模型都不可用时返回 None → 503。
+    if resolve_for_call(user) is None:
         raise HTTPException(status_code=503, detail="AI 模型服务暂不可用，请稍后再试")
 
     # 2. 解析 file_ids（v1.2.0：file_ids 优先；v1.1.3：file_id 兼容）
@@ -250,7 +209,7 @@ async def create_task(
         status="pending",
     )
     # v1.3.0：预检确认快照提前落库（process_task 据此跳过二次 AI 拆解）
-    _store_preview_plan(task, req.preview_plan)
+    store_plan(task, req.preview_plan)
     db.add(task)
     db.commit()
     db.refresh(task)
@@ -349,7 +308,7 @@ async def get_task(
     display_cmd = _sanitize_ffmpeg(task.ffmpeg_command)
 
     # v1.3：解析 plan 步数（total_steps）；无 plan 时视为单步
-    total_steps = _get_plan_total_steps(task)
+    total_steps = plan_total_steps(task)
 
     return TaskDetailResponse(
         task_id=task.task_id,
@@ -421,7 +380,7 @@ async def reuse_task(
         status="pending",
     )
     # v1.3.0：reuse 同步支持预检确认快照（落库语义同 create_task）
-    _store_preview_plan(new_task, req.preview_plan)
+    store_plan(new_task, req.preview_plan)
     db.add(new_task)
     db.commit()
     db.refresh(new_task)

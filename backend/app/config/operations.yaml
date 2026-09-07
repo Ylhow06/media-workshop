@@ -117,6 +117,25 @@ operations:
     needs_pil: true
     params:
       required: ["text"]
+      # 参数契约（v1.3.1 F1）：位置枚举与 overlay_positions 键一致；param_spec 归一化别名
+      schema:
+        text: { type: string, label: 水印文字内容 }
+        position:
+          type: enum
+          label: 水印位置
+          values: [top_left, top_right, bottom_left, bottom_right, center]
+          default: bottom_right
+          aliases:
+            左上角: top_left
+            左上: top_left
+            右上角: top_right
+            右上: top_right
+            左下角: bottom_left
+            左下: bottom_left
+            右下角: bottom_right
+            右下: bottom_right
+            居中: center
+        font_size: { type: integer, label: 文字大小 }
 
   change_speed:
     inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
@@ -190,6 +209,24 @@ operations:
     output_ext: { rule: "fixed", value: "mp4" }
     needs_ffprobe: true
     needs_pil: false
+    params:
+      schema:
+        position:
+          type: enum
+          label: 水印位置
+          values: [top_left, top_right, bottom_left, bottom_right, center]
+          default: bottom_right
+          aliases:
+            左上角: top_left
+            左上: top_left
+            右上角: top_right
+            右上: top_right
+            左下角: bottom_left
+            左下: bottom_left
+            右下角: bottom_right
+            右下: bottom_right
+            居中: center
+        scale: { type: number, label: 图片缩放 }
 
   mix_audio:
     inputs: { min: 2, max: null, kinds: ["audio"] }

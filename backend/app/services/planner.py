@@ -17,8 +17,13 @@ from typing import cast
 
 from app.services.llm_service import chat_completions
 from app.services.operation_config import missing_required_params
+from app.services.operation_labels import (
+    describe_step,
+    operation_name,
+    param_input_meta,
+    param_label,
+)
 from app.services.prompts import SYSTEM_PROMPT, TOOLS, UNSUPPORTED_MESSAGE
-from app.services.step_describe import describe_step
 from app.services.tool_mapping import resolve as resolve_tool
 
 logger = logging.getLogger(__name__)
@@ -30,12 +35,18 @@ def _build_user_message(description: str, filenames: list[str]) -> str:
     return f"文件列表:\n{file_list}\n\n用户要求: {description}"
 
 
-def _tool_calls_to_steps(tool_calls: list, filenames: list[str]) -> list[dict]:
+def _tool_calls_to_steps(
+    tool_calls: list, filenames: list[str], *, step_offset: int = 0
+) -> list[dict]:
     """把接口返回的原始 tool_calls（通用 tool + action）映射为有序底层 operation steps。
 
     Args:
         tool_calls: LLM 返回的 tool_calls
         filenames: 上传文件名称列表（顺序 0 起，长度=上传文件数，用于 source_ctx 校验 upN）
+        step_offset: 本批 steps 在全局产出序列中的起始下标（D1 加固）。
+            - 初次拆解（plan_operation）= 0：前序无产出，不可引前序
+            - replan = 失败时已成功产出数 done：允许引用 step0..done-1 的**既有产出**
+              （此前固定从 -1 起，replan 引用已产出步骤会被误判前向引用）
 
     Returns:
         [{"operation": <底层 operation 名>, "params": {...}, "sources": [...]}, ...]
@@ -46,8 +57,9 @@ def _tool_calls_to_steps(tool_calls: list, filenames: list[str]) -> list[dict]:
     """
     steps: list[dict] = []
     source_ctx = {"upload_count": len(filenames)}
-    # 当前可引用的最大前序步下标：处理第 i 个 step 时仅可引用 step0..i-1（前向/自引用拒绝）
-    allow_step_index = -1
+    # 当前可引用的最大前序步下标：处理第 i 个 step 时仅可引用已产出的前序步
+    # （step_offset=0 时从 -1 起 → step0..i-1，行为与 v1.3.0 一致）
+    allow_step_index = step_offset - 1
     for tc in tool_calls or []:
         fn = (tc or {}).get("function", {}) or {}
         tool_name = fn.get("name")
@@ -169,6 +181,7 @@ async def replan_operation(
     failed_operation: str,
     error: str,
     on_usage=None,
+    step_offset: int = 0,
 ) -> list[dict]:
     """纠错 replan：把失败信息回传 AI，重出从失败步起的剩余 steps。
 
@@ -181,6 +194,8 @@ async def replan_operation(
         failed_operation: 失败的操作名
         error: 失败原因
         on_usage: 可选 usage 回调，透传给 llm_service 供上层计费
+        step_offset: 失败前已成功产出数（D1 加固）——允许新 steps 引用这些**既有产出**，
+            从 0 起编号保持与执行器 step_outputs 全局键一致
 
     Returns:
         新的剩余 steps（AI 重规划），由调用方从失败步重跑
@@ -208,7 +223,7 @@ async def replan_operation(
         text = (result.message or "").strip()
         raise ValueError(text or UNSUPPORTED_MESSAGE)
 
-    steps = _tool_calls_to_steps(result.tool_calls, filenames)
+    steps = _tool_calls_to_steps(result.tool_calls, filenames, step_offset=step_offset)
     if not steps:
         logger.warning("replan_operation 解析后 steps 为空")
         raise ValueError(UNSUPPORTED_MESSAGE)
@@ -275,29 +290,11 @@ _PREVIEW_SYSTEM = (
 )
 
 # 预检专用工具（结构化：一次 tool_call 表达 plan 或 clarify）
-# ═════════════ 缺必填参数自动澄清（v1.3.0）═════════════════════════════════
+# ═════════ 缺必填参数自动澄清（v1.3.0）═════════════════════════════════
 # operations.yaml 声明每个 operation 的 required/any_of 后，模型产出的 plan 若漏关键
 # 参数（如文字水印漏 text），preview 不再产出"坏 plan"交给用户确认，而是转成结构化
 # 澄清问题让用户补全（数据源自 operations.yaml params 元数据，不靠模型自问自答）。
-_OPERATION_LABELS: dict[str, str] = {
-    "convert_format": "转码/转格式", "compress": "压缩", "trim": "裁剪",
-    "adjust_resolution": "调整分辨率", "add_watermark": "添加文字水印",
-    "change_speed": "变速", "adjust_volume": "音量调节",
-    "pitch_shift": "音高调节", "crop": "画面裁剪",
-}
-_PARAM_LABELS: dict[str, str] = {
-    "output_format": "目标格式", "target_resolution": "目标分辨率",
-    "text": "水印文字内容", "speed": "倍速", "volume": "音量倍率",
-    "semitones": "变调半音数", "aspect_ratio": "目标宽高比",
-    "quality": "压缩质量", "target_size_mb": "目标大小(MB)",
-    "start_time": "开始时间", "duration": "持续时长", "end_time": "保留末尾时长",
-}
-_PARAM_OPTIONS: dict[str, dict] = {
-    "output_format": {"input": "select",
-                      "options": ["mp3", "mp4", "avi", "mov", "wav", "aac", "flac", "mkv", "ogg"]},
-    "target_resolution": {"input": "select", "options": ["480p", "720p", "1080p", "4k"]},
-    "quality": {"input": "select", "options": ["low", "medium", "high"]},
-}
+# 操作/参数中文名与输入形态在 operation_labels（v1.3.1 S6 收口），此处不再自持。
 
 
 def _required_param_questions(operation: str, params: dict) -> list[dict]:
@@ -306,9 +303,9 @@ def _required_param_questions(operation: str, params: dict) -> list[dict]:
     questions: list[dict] = []
     for key in missing[:3]:
         single = key.split("/")[0]      # any_of 组形如 "quality/target_size_mb"，取首键作标签
-        label = _PARAM_LABELS.get(single, single)
-        meta = _PARAM_OPTIONS.get(single, {"input": "text", "options": None})
-        op_cn = _OPERATION_LABELS.get(operation, operation)
+        label = param_label(single)
+        meta = param_input_meta(single)
+        op_cn = operation_name(operation)
         questions.append({
             "key": f"required_{operation}_{single}",
             "question": f"“{op_cn}”还缺少必要参数：{label}，请补充。",

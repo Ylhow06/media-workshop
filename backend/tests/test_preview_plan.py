@@ -11,7 +11,7 @@ import os
 import pytest
 
 from app.config import settings
-from app.tasks.process_task import _load_confirmed_steps, _validate_confirmed_steps
+from app.services.plan_store import load_steps, validate_steps
 
 
 def _make_uploads(client, pairs):
@@ -166,14 +166,14 @@ class TestLoadConfirmedSteps:
 
         t = Task(task_id="t1")
         t.plan = None
-        assert _load_confirmed_steps(t) is None
+        assert load_steps(t) is None
 
     def test_malformed_plan_returns_none(self):
         from app.models.task import Task
 
         t = Task(task_id="t2")
         t.plan = "not-json"
-        assert _load_confirmed_steps(t) is None
+        assert load_steps(t) is None
 
     def test_valid_plan_returns_steps(self):
         from app.models.task import Task
@@ -181,7 +181,7 @@ class TestLoadConfirmedSteps:
         steps = [{"operation": "reverse", "params": {}, "sources": []}]
         t = Task(task_id="t3")
         t.plan = json.dumps({"steps": steps})
-        assert _load_confirmed_steps(t) == steps
+        assert load_steps(t) == steps
 
 
 class TestValidateConfirmedSteps:
@@ -201,13 +201,13 @@ class TestValidateConfirmedSteps:
             {"operation": "change_speed", "params": {"speed": 2.0},
              "sources": [{"role": "main", "ref": "step0"}]},
         ]
-        _validate_confirmed_steps(steps, paths, kinds)  # 不应抛错
+        validate_steps(steps, paths, kinds)  # 不应抛错
 
     @pytest.mark.parametrize("ref", ["up9", "step1", "foo0"])
     def test_invalid_ref_rejected(self, ref):
         paths, kinds = self._upload_ctx()
         with pytest.raises(ValueError):
-            _validate_confirmed_steps(
+            validate_steps(
                 [{"operation": "change_speed", "params": {"speed": 2.0},
                   "sources": [{"role": "main", "ref": ref}]}],
                 paths, kinds,
@@ -217,7 +217,7 @@ class TestValidateConfirmedSteps:
         """role=image 却引用视频上传 → 拒绝（136 样本的静态预检）"""
         paths, kinds = self._upload_ctx()
         with pytest.raises(ValueError, match="类型不符"):
-            _validate_confirmed_steps(
+            validate_steps(
                 [{"operation": "add_image_watermark", "params": {},
                   "sources": [{"role": "video", "ref": "up0"}, {"role": "image", "ref": "up1"}]}],
                 paths, kinds,
@@ -227,7 +227,7 @@ class TestValidateConfirmedSteps:
         """单文件操作显式多 sources（136 的错误形态）→ 校验拦截"""
         paths, kinds = self._upload_ctx()
         with pytest.raises(ValueError, match="最多 1 个输入"):
-            _validate_confirmed_steps(
+            validate_steps(
                 [{"operation": "change_speed", "params": {"speed": 2.0},
                   "sources": [{"role": "main", "ref": "up0"}, {"role": "main", "ref": "up1"}]}],
                 paths, kinds,
@@ -236,7 +236,7 @@ class TestValidateConfirmedSteps:
     def test_merge_too_few_sources_rejected(self):
         paths, kinds = self._upload_ctx()
         with pytest.raises(ValueError, match="至少需 2 个输入"):
-            _validate_confirmed_steps(
+            validate_steps(
                 [{"operation": "merge_videos", "params": {},
                   "sources": [{"role": "video", "ref": "up0"}]}],
                 paths, kinds,
@@ -245,7 +245,7 @@ class TestValidateConfirmedSteps:
     def test_unknown_operation_rejected(self):
         paths, kinds = self._upload_ctx()
         with pytest.raises(ValueError, match="操作不受支持"):
-            _validate_confirmed_steps(
+            validate_steps(
                 [{"operation": "hack_operation", "params": {},
                   "sources": [{"role": "main", "ref": "up0"}]}],
                 paths, kinds,
@@ -255,7 +255,7 @@ class TestValidateConfirmedSteps:
         """add_watermark 缺 text → 确认快照校验拦截（v1.3.0，对应 0917 案例）"""
         paths, kinds = ["/uploads/a.mp4"], ["video"]
         with pytest.raises(ValueError, match="缺少必要参数"):
-            _validate_confirmed_steps(
+            validate_steps(
                 [{"operation": "add_watermark", "params": {"position": "bottom_right"},
                   "sources": [{"role": "main", "ref": "up0"}]}],
                 paths, kinds,
@@ -264,7 +264,7 @@ class TestValidateConfirmedSteps:
     def test_required_param_present_ok(self):
         """参数完整时校验通过（不误伤正常文字水印）"""
         paths, kinds = ["/uploads/a.mp4"], ["video"]
-        _validate_confirmed_steps(
+        validate_steps(
             [{"operation": "add_watermark", "params": {"text": "LOGO", "position": "top_left"},
               "sources": [{"role": "main", "ref": "up0"}]}],
             paths, kinds,

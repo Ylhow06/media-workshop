@@ -68,13 +68,41 @@ class OutputExtSpec(BaseModel):
         return self
 
 
+class ParamSpec(BaseModel):
+    """单个参数的契约声明（v1.3.1 F1 / §七）：
+    - type: 参数类型（enum 时 values 必填）
+    - label: 中文名（缺参澄清 / 展示）
+    - values: enum 允许值（与 builder / prompts 消费一致）
+    - default: 缺省值（可选参数缺省时填充）
+    - aliases: 别名 → 规范值（分隔符/中文口语归一，C1 修复）
+    - input / options: 澄清表单形态（input=select 时给 options）
+    """
+    type: Literal["string", "number", "integer", "enum"] = "string"
+    label: str | None = None
+    values: list[str] = Field(default_factory=list)
+    default: object | None = None
+    aliases: dict[str, str] = Field(default_factory=dict)
+    input: Literal["text", "select"] = "text"
+    options: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _enum_requires_values(self) -> "ParamSpec":
+        if self.type == "enum" and not self.values:
+            raise ValueError("type='enum' 的参数必须提供 values")
+        return self
+
+
 class ParamRequirement(BaseModel):
-    """必填参数声明（v1.3.0 新增）：
+    """必填参数声明 + 参数契约 fields（v1.3.0 必填；v1.3.1 F1 增 fields）：
     - required: 键必须存在且非空（空串视为缺失）
     - any_of:   每组至少提供其中一项（如 compress 的 quality | target_size_mb）
+    - fields:   参数契约（类型/枚举/默认/别名/中文名），供 param_spec 归一化与校验。
+      注：YAML 键为 `schema`，Python 字段名用 `fields`——pydantic 的 BaseModel 保留
+      属性 `schema`（类方法），直接命名会触发 UserWarning。
     """
     required: list[str] = Field(default_factory=list)
     any_of: list[list[str]] = Field(default_factory=list)
+    fields: dict[str, ParamSpec] = Field(default_factory=dict, alias="schema")
 
     @field_validator("any_of")
     @classmethod
