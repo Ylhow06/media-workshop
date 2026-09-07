@@ -128,3 +128,64 @@ for _op_name, _op_spec in ops_config.operations.items():
                     f"{sorted(declared)} 与 filters.overlay_positions 键 "
                     f"{sorted(known)} 不一致（启动中止）"
                 )
+
+
+def validate_param_contract() -> None:
+    """启动期交叉校验（开发文档_v1.3.1 §7.4 #1/#2）。
+
+    由 `tool_mapping` 模块加载完成后调用（本模块被 tool_mapping import，须等其就绪）。
+    23 个操作的 params.schema 已全量补齐，此处为**全量校验**（无 guard）：
+    任何带 list 白名单的 action，其白名单键必须已声明；prompts 枚举必须与 values 一致。
+
+    - #1：tool_mapping 白名单键 ⊆ operations.yaml params.schema 键
+      （防「白名单放行的键在契约里漏声明」→ 又回到参数无人校验）
+    - #2：prompts.TOOLS 中与 schema 同键的 enum == operations.yaml values
+      （防「模型看到的枚举与后端认的枚举漂移」）
+    """
+    from app.services import prompts, tool_mapping  # 延迟 import 防环
+
+    # #1 tool_mapping 白名单键 ⊆ operations.yaml params.schema（全量）
+    for tool, actions in tool_mapping.MAPPING.items():
+        for action, spec in actions.items():
+            if not isinstance(spec.filter, list):     # None/自定义 callable 不在白名单语义内
+                continue
+            op_spec = ops_config.operations.get(spec.operation)
+            declared = set((op_spec.params.fields or {}).keys()) if op_spec else set()
+            undeclared = set(spec.filter) - declared
+            if undeclared:
+                raise RuntimeError(
+                    f"tool_mapping {tool}.{action} 白名单键 {sorted(undeclared)} "
+                    f"未在 operations.yaml {spec.operation}.params.schema 声明（启动中止）"
+                )
+
+    # #2 prompts.TOOLS 枚举参数与 schema values 一致（全量）
+    for td in prompts.TOOLS:
+        fn = (td or {}).get("function", {}) or {}
+        tool = fn.get("name")
+        if tool not in tool_mapping.MAPPING:
+            continue
+        properties = ((fn.get("parameters") or {}).get("properties") or {})
+        for prop, meta in properties.items():
+            if prop in ("action", "sources") or not isinstance(meta, dict):
+                continue
+            if "enum" not in meta:
+                continue
+            # 该属性被 tool 下哪些 action 以白名单消费 → 定位到目标 operation
+            targets = [
+                spec.operation
+                for action, spec in tool_mapping.MAPPING[tool].items()
+                if isinstance(spec.filter, list) and prop in spec.filter
+            ]
+            for operation in targets:
+                op_spec = ops_config.operations.get(operation)
+                ps = op_spec.params.fields.get(prop) if op_spec else None
+                if ps is None or ps.type != "enum":
+                    # 白名单含 prop 但 schema 未声明为 enum：
+                    # 键缺失由 #1 覆盖；值域开放（非闭域枚举）时不比对
+                    continue
+                if set(meta["enum"]) != set(ps.values):
+                    raise RuntimeError(
+                        f"prompts.TOOLS {tool}.{prop} 的 enum {meta['enum']} 与 "
+                        f"operations.yaml {operation}.{prop}.values {ps.values} "
+                        f"不一致（启动中止）"
+                    )

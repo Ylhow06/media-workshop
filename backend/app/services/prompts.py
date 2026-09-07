@@ -204,7 +204,7 @@ TOOLS = [
                     },
                     "position": {
                         "type": "string",
-                        "enum": ["top_left", "top_right", "bottom_left", "bottom_right"],
+                        "enum": ["top_left", "top_right", "bottom_left", "bottom_right", "center"],
                         "description": "[watermark/image_watermark] 位置",
                     },
                     "font_size": {

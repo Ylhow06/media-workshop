@@ -28,6 +28,7 @@
 from dataclasses import dataclass
 from typing import Callable, Union
 
+from app.services import param_spec as _param_spec
 from app.services.param_spec import normalize as normalize_params
 from app.services.source_resolver import normalize_sources
 
@@ -225,3 +226,7 @@ def validate_coverage() -> None:
 
 
 validate_coverage()
+
+# §7.4 #1/#2 参数契约交叉校验（带 declared-schema guard）。
+# 放在本模块底部：tool_mapping / param_spec 均已完整加载后才执行（validator 延迟 import prompts）。
+_param_spec.validate_param_contract()

@@ -9,15 +9,23 @@
 
 import pytest
 
+from app.services import param_spec, prompts, tool_mapping
 from app.services.param_spec import InvalidParamError, get_value, normalize
 from app.services.tool_mapping import resolve
 
 
 class TestNormalize:
-    def test_unknown_operation_passthrough(self):
-        """未声明 schema 的操作原样透传（不影响既有操作）"""
-        params = {"speed": "2x"}
-        assert normalize("change_speed", params) is params
+    def test_no_schema_operation_passthrough(self):
+        """无参数操作（无 schema）原样透传，不影响既有操作"""
+        params = {}
+        assert normalize("reverse", params) is params
+
+    def test_schema_operation_keeps_declared_and_drops_unknown(self):
+        """已声明 schema 的操作：保留已声明键、丢弃自造键（speed 属数值型，不做枚举归一）"""
+        params = {"speed": "2x", "ratio": 3}
+        out = normalize("change_speed", params)
+        assert out == {"speed": "2x"}
+        assert "ratio" not in out
 
     def test_hyphen_alias_normalized(self):
         """C1 样本：bottom-left → bottom_left"""
@@ -79,3 +87,36 @@ class TestResolveIntegration:
                 "overlay", "watermark",
                 {"text": "LOGO", "position": "somewhere"},
             )
+
+
+class TestValidateParamContract:
+    def test_contract_passes_on_current_config(self):
+        """启动校验在现网契约下通过（未声明 schema 的操作被 guard 跳过）"""
+        param_spec.validate_param_contract()
+
+    def test_whitelist_not_declared_raises(self, monkeypatch):
+        """#1：白名单键未在 schema 声明 → 启动中止"""
+        actions = tool_mapping.MAPPING["overlay"]
+        monkeypatch.setitem(
+            actions, "image_watermark",
+            tool_mapping.ActionSpec(
+                "add_image_watermark", ["position", "scale", "ghost"],
+                src=["video", "image"],
+            ),
+        )
+        with pytest.raises(RuntimeError, match="ghost"):
+            param_spec.validate_param_contract()
+
+    def test_prompts_enum_drift_raises(self, monkeypatch):
+        """#2：prompts.TOOLS 枚举与 operations.yaml values 漂移 → 启动中止"""
+        target = None
+        for td in prompts.TOOLS:
+            fn = td.get("function", {}) or {}
+            if fn.get("name") == "overlay":
+                props = (fn.get("parameters") or {}).get("properties", {})
+                target = props["position"]
+                break
+        assert target is not None, "prompts.TOOLS 缺少 overlay.position"
+        monkeypatch.setitem(target, "enum", ["top_left"])  # 缺 center → 与 schema 不一致
+        with pytest.raises(RuntimeError, match="不一致"):
+            param_spec.validate_param_contract()

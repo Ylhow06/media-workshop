@@ -86,6 +86,8 @@ operations:
     needs_pil: false
     params:
       required: ["output_format"]
+      schema:
+        output_format: { type: string, label: 目标格式 }
 
   trim:
     inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
@@ -95,6 +97,10 @@ operations:
     params:
       # 至少给出其一：开始时间 / 持续时长 / 保留末尾时长
       any_of: [["start_time", "duration", "end_time"]]
+      schema:
+        start_time: { type: string, label: 开始时间 }
+        duration: { type: string, label: 持续时长 }
+        end_time: { type: string, label: 保留末尾时长 }
 
   adjust_resolution:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -103,6 +109,8 @@ operations:
     needs_pil: false
     params:
       required: ["target_resolution"]
+      schema:
+        target_resolution: { type: string, label: 目标分辨率 }
 
   extract_audio:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -144,6 +152,8 @@ operations:
     needs_pil: false
     params:
       required: ["speed"]
+      schema:
+        speed: { type: number, label: 倍速 }
 
   rotate:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -158,6 +168,8 @@ operations:
     needs_pil: false
     params:
       required: ["volume"]
+      schema:
+        volume: { type: number, label: 音量倍率 }
 
   compress:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -167,6 +179,9 @@ operations:
     params:
       # 质量 与 目标大小 二选一
       any_of: [["quality", "target_size_mb"]]
+      schema:
+        quality: { type: string, label: 压缩质量 }
+        target_size_mb: { type: number, label: 目标大小(MB) }
 
   crop:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -175,6 +190,8 @@ operations:
     needs_pil: false
     params:
       required: ["aspect_ratio"]
+      schema:
+        aspect_ratio: { type: string, label: 目标宽高比 }
 
   reverse:
     inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
@@ -195,6 +212,9 @@ operations:
     output_ext: { rule: "param", param: "output_format", default: "mp3" }
     needs_ffprobe: true
     needs_pil: false
+    params:
+      schema:
+        output_format: { type: string, label: 目标格式 }
 
   replace_audio:
     # kinds 为集合语义；位置语义（第 0 个视频 + 第 1 个音频）由 builder 根据
@@ -233,6 +253,9 @@ operations:
     output_ext: { rule: "param", param: "output_format", default: "mp3" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      schema:
+        output_format: { type: string, label: 目标格式 }
 
   # ── v1.2.1：新增操作（2 种）──────────────────────────────────
 
@@ -259,6 +282,9 @@ operations:
     output_ext: { rule: "fixed", value: "mp4" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      schema:
+        strength: { type: string, label: 增强强度 }
 
   denoise_audio:
     # 音频降噪（去底噪/环境噪音）：可作用于音频文件或视频的音轨（视频画面 -c:v copy 不重编码）
@@ -282,6 +308,8 @@ operations:
     needs_pil: false
     params:
       required: ["semitones"]
+      schema:
+        semitones: { type: number, label: 变调半音数 }
 
   # ── v1.2.3：新增操作（1 种）──────────────────────────────────
 
@@ -291,3 +319,6 @@ operations:
     output_ext: { rule: "fixed", value: "mp4" }
     needs_ffprobe: false
     needs_pil: false
+    params:
+      schema:
+        font_size: { type: integer, label: 文字大小 }
