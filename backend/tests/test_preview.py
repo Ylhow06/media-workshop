@@ -1,10 +1,12 @@
-"""预检澄清测试（v1.3 / 阶段6）。
+"""预检澄清测试。
 
 关注点：
 - preview_plan：AI 返回 plan（decision=plan + steps）→ 经 tool_mapping 映射为 operation 列表
 - preview_plan：AI 返回 clarify（decision=clarify + questions）→ 结构化 questions
 - 无有效 preview_response → 抛 ValueError
-- router _resolve_preview_provider 按 user.provider_id 解析与降级
+- "拼接开倍速"样本回归：模型自造参数键与 step 引用偏移的确定性纠正
+
+模型 provider 的解析与降级在 test_provider_resolver_effective.py 覆盖。
 """
 
 import json
@@ -106,30 +108,7 @@ class TestPreviewPlan:
             }))
 
 
-class TestPreviewProviderResolution:
-    """preview 的 provider 解析（v1.3.1 F2 起统一走 provider_resolver.resolve_for_call，
-    含积分闸门；复用真实 providers_config）"""
-
-    def _user(self, provider_id):
-        return SimpleNamespace(provider_id=provider_id, credits=100)
-
-    def test_valid_provider(self):
-        from app.services.provider_resolver import resolve_for_call
-        spec = resolve_for_call(self._user("agnes"))
-        assert spec is not None and spec.provider_id == "agnes"
-
-    def test_none_falls_to_default(self):
-        from app.services.provider_resolver import resolve_for_call
-        spec = resolve_for_call(self._user(None))
-        assert spec is not None
-
-    def test_unknown_falls_back_default(self):
-        from app.services.provider_resolver import resolve_for_call
-        spec = resolve_for_call(self._user("bad_provider_zzz"))
-        assert spec is not None and spec.provider_id == "agnes"
-
-
-# ─── plan_operation 对"AI 偶发只回文字、无 tool_call"的纠正重试（方案①） ───
+# ─── plan_operation 对"AI 偶发只回文字、无 tool_call"的纠正重试 ───
 
 
 @pytest.mark.asyncio

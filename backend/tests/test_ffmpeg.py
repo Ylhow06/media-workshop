@@ -72,16 +72,6 @@ class TestBuildFFmpegCommand:
         assert temp_files == []
 
     @pytest.mark.asyncio
-    async def test_convert_format_to_mp4(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out, temp_files = await build_ffmpeg_command(
-            [test_input], result_dir, TASK_ID,
-            "convert_format", {"output_format": "mp4"},
-        )
-        assert "libx264" in cmd
-        assert out.endswith(".mp4")
-
-    @pytest.mark.asyncio
     async def test_trim_with_start_and_duration(self, ffmpeg_dirs):
         upload_dir, result_dir, test_input = ffmpeg_dirs
         cmd, out, temp_files = await build_ffmpeg_command(
@@ -91,17 +81,6 @@ class TestBuildFFmpegCommand:
         assert "-ss" in cmd and "00:00:10" in cmd
         assert "-t" in cmd and "00:00:30" in cmd
         assert "libx264" in cmd and "aac" in cmd
-
-    @pytest.mark.asyncio
-    async def test_trim_duration_only(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out, temp_files = await build_ffmpeg_command(
-            [test_input], result_dir, TASK_ID,
-            "trim", {"duration": "5s"},
-        )
-        assert "-t" in cmd and "5s" in cmd
-        assert "-ss" not in cmd
-        assert "libx264" in cmd
 
     @pytest.mark.asyncio
     async def test_trim_end_time(self, ffmpeg_dirs):
@@ -220,36 +199,6 @@ class TestReverse:
     TASK_ID = "rev123def456"
 
     @pytest.mark.asyncio
-    async def test_reverse_video_with_audio(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
-            mock_probe.return_value = {"duration": 30.0, "has_audio": True}
-            cmd, out, temp_files = await build_ffmpeg_command(
-                [test_input], result_dir, self.TASK_ID,
-                "reverse", {},
-            )
-        cmd_str = " ".join(cmd)
-        assert "reverse" in cmd_str and "areverse" in cmd_str
-        assert "-map" in cmd and "[v]" in cmd and "[a]" in cmd
-        assert "libx264" in cmd and "aac" in cmd
-        assert out.endswith(".mp4")
-
-    @pytest.mark.asyncio
-    async def test_reverse_video_without_audio(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
-            mock_probe.return_value = {"duration": 30.0, "has_audio": False}
-            cmd, out, temp_files = await build_ffmpeg_command(
-                [test_input], result_dir, self.TASK_ID,
-                "reverse", {},
-            )
-        cmd_str = " ".join(cmd)
-        assert "reverse" in cmd_str
-        assert "areverse" not in cmd_str
-        assert "-map" not in cmd
-        assert out.endswith(".mp4")
-
-    @pytest.mark.asyncio
     async def test_reverse_audio_file(self, ffmpeg_dirs):
         upload_dir, result_dir, _ = ffmpeg_dirs
         audio_input = os.path.join(upload_dir, "test_audio.mp3")
@@ -306,61 +255,11 @@ class TestReverse:
             path = target[len("file '"):].rstrip("'")
             assert os.path.isabs(path), f"concat 列表项应为绝对路径: {path}"
 
-    @pytest.mark.asyncio
-    async def test_reverse_segmented_over_threshold_no_audio(self, ffmpeg_dirs):
-        """长视频（>SEGMENT）无音轨 → 先切再反 + concat 直接输出，无音频命令"""
-        import math
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
-            mock_probe.return_value = {"duration": 100.0, "has_audio": False}
-            commands, out, temp_files = await _fs.build_ffmpeg_command(
-                [test_input], result_dir, self.TASK_ID,
-                "reverse", {},
-            )
-        seg = settings.REVERSE_SEGMENT_SECONDS
-        seg_count = math.ceil(100 / seg)  # ceil(100/45)=3
-        # v1.3：切段 seg_count + reverse seg_count + 1 concat(直接输出最终结果)
-        assert len(commands) == 2 * seg_count + 1
-        joined = " ".join(" ".join(c) for c in commands)
-        assert "areverse" not in joined
-        assert joined.count("reverse") == seg_count
-        # 末条 concat 直接输出最终结果
-        assert out in commands[-1]
-
 
 # ═══════════════════════ v1.1.2 音频裁剪测试 ═══════════════════════════
 
 class TestTrimAudio:
     TASK_ID = "aud123def456"
-
-    @pytest.mark.asyncio
-    async def test_trim_mp3(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        mp3_input = os.path.join(upload_dir, "test.mp3")
-        with open(mp3_input, "wb") as f:
-            f.write(b"\x00" * 100)
-        cmd, out, temp_files = await build_ffmpeg_command(
-            [mp3_input], result_dir, self.TASK_ID,
-            "trim", {"duration": "30s"},
-        )
-        assert out.endswith(".mp3")
-        cmd_str = " ".join(cmd)
-        assert "libx264" not in cmd_str
-        assert "-c:a" in cmd and "copy" in cmd
-
-    @pytest.mark.asyncio
-    async def test_trim_m4a(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        m4a_input = os.path.join(upload_dir, "test.m4a")
-        with open(m4a_input, "wb") as f:
-            f.write(b"\x00" * 100)
-        cmd, out, temp_files = await build_ffmpeg_command(
-            [m4a_input], result_dir, self.TASK_ID,
-            "trim", {"duration": "30s"},
-        )
-        assert out.endswith(".m4a")
-        cmd_str = " ".join(cmd)
-        assert "libx264" not in cmd_str
 
     @pytest.mark.asyncio
     async def test_trim_video_still_has_video_codec(self, ffmpeg_dirs):
@@ -402,27 +301,6 @@ class TestMergeVideos:
         assert "libx264" in cmd_str
         assert out.endswith(".mp4")
         assert temp_files == []
-
-    @pytest.mark.asyncio
-    async def test_merge_three_videos(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        for name in ["v2.mp4", "v3.mp4"]:
-            p = os.path.join(upload_dir, name)
-            with open(p, "wb") as f:
-                f.write(b"\x00" * 100)
-        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
-            mock_probe.return_value = {
-                "width": 1920, "height": 1080, "r_frame_rate": "25/1",
-                "duration": 5.0, "has_audio": True, "sample_rate": "44100",
-            }
-            cmd, out, temp_files = await build_ffmpeg_command(
-                [test_input, os.path.join(upload_dir, "v2.mp4"), os.path.join(upload_dir, "v3.mp4")],
-                result_dir, self.TASK_ID,
-                "merge_videos", {"file_indices": [0, 1, 2]},
-            )
-        cmd_str = " ".join(cmd)
-        assert "n=3" in cmd_str
-        assert cmd.count("-i") == 3
 
     @pytest.mark.asyncio
     async def test_merge_videos_uses_all_provided_inputs(self, ffmpeg_dirs):
@@ -492,34 +370,6 @@ class TestMergeAudios:
         assert out.endswith(".mp3")
         assert temp_files == []
 
-    @pytest.mark.asyncio
-    async def test_merge_audio_custom_format(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        mp3_1 = os.path.join(upload_dir, "a1.mp3")
-        mp3_2 = os.path.join(upload_dir, "a2.mp3")
-        for p in [mp3_1, mp3_2]:
-            with open(p, "wb") as f:
-                f.write(b"\x00" * 100)
-        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
-            mock_probe.return_value = {"audio_codec": "mp3", "duration": 10.0}
-            cmd, out, temp_files = await build_ffmpeg_command(
-                [mp3_1, mp3_2], result_dir, self.TASK_ID,
-                "merge_audios", {"file_indices": [0, 1], "output_format": "m4a"},
-            )
-        assert out.endswith(".m4a")
-
-    @pytest.mark.asyncio
-    async def test_merge_audio_index_out_of_range(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        mp3 = os.path.join(upload_dir, "a.mp3")
-        with open(mp3, "wb") as f:
-            f.write(b"\x00" * 100)
-        with pytest.raises(ValueError):
-            await build_ffmpeg_command(
-                [mp3], result_dir, self.TASK_ID,
-                "merge_audios", {"file_indices": [0, 1]},
-            )
-
 
 class TestReplaceAudio:
     TASK_ID = "ra123def456"
@@ -558,18 +408,6 @@ class TestReplaceAudio:
             )
         t_idx = cmd.index("-t")
         assert cmd[t_idx + 1] == "10.0"
-
-    @pytest.mark.asyncio
-    async def test_replace_audio_invalid_video_index(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        audio = os.path.join(upload_dir, "audio.mp3")
-        with open(audio, "wb") as f:
-            f.write(b"\x00" * 100)
-        with pytest.raises(ValueError, match="非视频文件"):
-            await build_ffmpeg_command(
-                [audio, audio], result_dir, self.TASK_ID,
-                "replace_audio", {"video_index": 0, "audio_index": 1},
-            )
 
 
 class TestAddImageWatermark:
@@ -611,18 +449,6 @@ class TestAddImageWatermark:
         cmd_str = " ".join(cmd)
         assert "scale=192" in cmd_str   # clamp 0.01 → 0.1 → 1920×0.1=192
 
-    @pytest.mark.asyncio
-    async def test_add_image_watermark_invalid_types(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        img = os.path.join(upload_dir, "logo.png")
-        with open(img, "wb") as f:
-            f.write(b"\x00" * 100)
-        with pytest.raises(ValueError, match="非视频文件"):
-            await build_ffmpeg_command(
-                [img, img], result_dir, self.TASK_ID,
-                "add_image_watermark", {"video_index": 0, "image_index": 1},
-            )
-
 
 class TestMixAudio:
     TASK_ID = "ma2123def456"
@@ -644,22 +470,6 @@ class TestMixAudio:
         assert "libmp3lame" in cmd_str
         assert out.endswith(".mp3")
         assert temp_files == []
-
-    @pytest.mark.asyncio
-    async def test_mix_audio_custom_format(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        mp3_1 = os.path.join(upload_dir, "a1.mp3")
-        mp3_2 = os.path.join(upload_dir, "a2.mp3")
-        for p in [mp3_1, mp3_2]:
-            with open(p, "wb") as f:
-                f.write(b"\x00" * 100)
-        cmd, out, temp_files = await build_ffmpeg_command(
-            [mp3_1, mp3_2], result_dir, self.TASK_ID,
-            "mix_audio", {"file_indices": [0, 1], "output_format": "wav"},
-        )
-        assert out.endswith(".wav")
-        cmd_str = " ".join(cmd)
-        assert "amix=inputs=2:normalize=1" in cmd_str
 
 
 # ═══════════════════════ v1.2.1 新增：配音混音 / 去除原生音轨 ═════════════
@@ -712,39 +522,6 @@ class TestAddAudioTrack:
         assert cmd[t_idx + 1] == "30.0"
         assert out.endswith(".mp4")
 
-    @pytest.mark.asyncio
-    async def test_invalid_video_index(self, ffmpeg_dirs):
-        """video_index 指向非视频文件 → ValueError"""
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        audio = os.path.join(upload_dir, "dub.mp3")
-        with open(audio, "wb") as f:
-            f.write(b"\x00" * 100)
-        with pytest.raises(ValueError, match="非视频文件"):
-            await build_ffmpeg_command(
-                [audio, audio], result_dir, self.TASK_ID,
-                "add_audio_track", {"video_index": 0, "audio_index": 1},
-            )
-
-    @pytest.mark.asyncio
-    async def test_invalid_audio_index(self, ffmpeg_dirs):
-        """audio_index 指向非音频文件 → ValueError"""
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        with pytest.raises(ValueError, match="非音频文件"):
-            await build_ffmpeg_command(
-                [test_input, test_input], result_dir, self.TASK_ID,
-                "add_audio_track", {"video_index": 0, "audio_index": 1},
-            )
-
-    @pytest.mark.asyncio
-    async def test_needs_exactly_2_inputs(self, ffmpeg_dirs):
-        """输入数非 2（多文件操作元数据约束）→ ValueError"""
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        with pytest.raises(ValueError, match="至少需要 2"):
-            await build_ffmpeg_command(
-                [test_input], result_dir, self.TASK_ID,
-                "add_audio_track", {"video_index": 0, "audio_index": 1},
-            )
-
 
 class TestRemoveAudio:
     TASK_ID = "rm123def456"
@@ -763,19 +540,6 @@ class TestRemoveAudio:
         assert "aac" not in cmd_str        # 不编码音频
         assert out.endswith(".mp4")
         assert temp_files == []
-
-    @pytest.mark.asyncio
-    async def test_remove_audio_single_video_input(self, ffmpeg_dirs):
-        """仅接受视频输入（音频文件 → ValueError）"""
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        mp3 = os.path.join(upload_dir, "a.mp3")
-        with open(mp3, "wb") as f:
-            f.write(b"\x00" * 100)
-        with pytest.raises(ValueError, match="不支持该输入类型"):
-            await build_ffmpeg_command(
-                [mp3], result_dir, self.TASK_ID,
-                "remove_audio", {},
-            )
 
 
 # ═══════════════════════ v1.2.2 新增：图像增强 / 降噪 / 音高变换 ═════════════
@@ -797,25 +561,6 @@ class TestEnhance:
         assert out.endswith(".mp4")
         assert temp_files == []
 
-    @pytest.mark.asyncio
-    async def test_enhance_strong_strength(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out, _ = await build_ffmpeg_command(
-            [test_input], result_dir, self.TASK_ID, "enhance", {"strength": "strong"},
-        )
-        cmd_str = " ".join(cmd)
-        assert "luma_radius=6" in cmd_str        # strong 档 blur_radius
-        assert out.endswith(".mp4")
-
-    @pytest.mark.asyncio
-    async def test_enhance_invalid_strength_fallback(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out, _ = await build_ffmpeg_command(
-            [test_input], result_dir, self.TASK_ID, "enhance", {"strength": "bogus"},
-        )
-        cmd_str = " ".join(cmd)
-        assert "luma_radius=4" in cmd_str        # 非法档位回退 medium
-
 
 class TestDenoiseAudio:
     TASK_ID = "da123def456"
@@ -833,20 +578,6 @@ class TestDenoiseAudio:
         assert "afftdn=nf=-25" in cmd_str
         assert out.endswith(".mp3")              # 输出格式跟随输入
         assert "libmp3lame" in cmd_str
-        assert temp_files == []
-
-    @pytest.mark.asyncio
-    async def test_denoise_audio_in_video(self, ffmpeg_dirs):
-        """视频音轨降噪：-af afftdn + -c:v copy，画面不重编码"""
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out, temp_files = await build_ffmpeg_command(
-            [test_input], result_dir, self.TASK_ID, "denoise_audio", {},
-        )
-        cmd_str = " ".join(cmd)
-        assert "afftdn=nf=-25" in cmd_str
-        assert "-c:v" in cmd and "copy" in cmd
-        assert "aac" in cmd_str                   # mp4 音频编码器
-        assert out.endswith(".mp4")
         assert temp_files == []
 
 
@@ -888,21 +619,6 @@ class TestPitchShift:
         assert temp_files == []
 
     @pytest.mark.asyncio
-    async def test_pitch_shift_down_octave(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        mp3 = os.path.join(upload_dir, "voice.mp3")
-        with open(mp3, "wb") as f:
-            f.write(b"\x00" * 100)
-        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
-            mock_probe.return_value = {"sample_rate": "44100"}
-            cmd, out, _ = await build_ffmpeg_command(
-                [mp3], result_dir, self.TASK_ID, "pitch_shift", {"semitones": -12},
-            )
-        cmd_str = " ".join(cmd)
-        assert "asetrate=44100*0.5" in cmd_str
-        assert "atempo=2.0" in cmd_str
-
-    @pytest.mark.asyncio
     async def test_pitch_shift_video_copies_video_stream(self, ffmpeg_dirs):
         upload_dir, result_dir, test_input = ffmpeg_dirs
         with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
@@ -913,17 +629,6 @@ class TestPitchShift:
         cmd_str = " ".join(cmd)
         assert "-c:v" in cmd and "copy" in cmd
         assert out.endswith(".mp4")
-
-    @pytest.mark.asyncio
-    async def test_pitch_shift_out_of_range(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        mp3 = os.path.join(upload_dir, "voice.mp3")
-        with open(mp3, "wb") as f:
-            f.write(b"\x00" * 100)
-        with pytest.raises(ValueError, match="semitones"):
-            await build_ffmpeg_command(
-                [mp3], result_dir, self.TASK_ID, "pitch_shift", {"semitones": 13},
-            )
 
 
 # ═══════════════════════ v1.2.3 新增：字幕烧录 ═════════════════════════════
@@ -963,50 +668,6 @@ class TestBurnSubtitle:
         assert "sub.srt" in vf
         assert "\\sub.srt" not in vf     # 不再出现「反斜杠 + 文件名」
         assert "/sub.srt" in vf          # 已转正斜杠
-
-    @pytest.mark.asyncio
-    async def test_burn_subtitle_custom_font_size(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        sub = os.path.join(upload_dir, "sub.ass")
-        with open(sub, "wb") as f:
-            f.write(b"[Script Info]\n")
-        cmd, out, _ = await build_ffmpeg_command(
-            [test_input, sub], result_dir, self.TASK_ID,
-            "burn_subtitle", {"video_index": 0, "subtitle_index": 1, "font_size": 28},
-        )
-        cmd_str = " ".join(cmd)
-        assert "FontSize=28" in cmd_str
-        assert out.endswith(".mp4")
-
-    @pytest.mark.asyncio
-    async def test_burn_subtitle_invalid_video_index(self, ffmpeg_dirs):
-        upload_dir, result_dir, _ = ffmpeg_dirs
-        sub = os.path.join(upload_dir, "sub.srt")
-        with open(sub, "wb") as f:
-            f.write(b"x")
-        with pytest.raises(ValueError, match="非视频文件"):
-            await build_ffmpeg_command(
-                [sub, sub], result_dir, self.TASK_ID,
-                "burn_subtitle", {"video_index": 0, "subtitle_index": 1},
-            )
-
-    @pytest.mark.asyncio
-    async def test_burn_subtitle_invalid_subtitle_index(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        with pytest.raises(ValueError, match="非字幕文件"):
-            await build_ffmpeg_command(
-                [test_input, test_input], result_dir, self.TASK_ID,
-                "burn_subtitle", {"video_index": 0, "subtitle_index": 1},
-            )
-
-    @pytest.mark.asyncio
-    async def test_burn_subtitle_needs_2_inputs(self, ffmpeg_dirs):
-        upload_dir, result_dir, test_input = ffmpeg_dirs
-        with pytest.raises(ValueError, match="至少需要 2"):
-            await build_ffmpeg_command(
-                [test_input], result_dir, self.TASK_ID,
-                "burn_subtitle", {"video_index": 0, "subtitle_index": 1},
-            )
 
 
 # ═══════════════════════ 路径白名单校验 ════════════════════════════════

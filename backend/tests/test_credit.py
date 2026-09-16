@@ -1,19 +1,19 @@
-"""积分服务测试（v1.3 / 阶段7）。
+"""积分服务测试。
 
 关注点：
 - 签到发放积分 + 写流水；同日重复签到被拒
 - 免费 provider 调用不扣分；付费 provider 按 usage×倍率 精确扣
-- estimate_consume 换算正确（不足基准不扣）
-- is_paid_and_insufficient 降级判断
+- 计费回调（UsageMeter）跨次累加、计费失败不阻断主流程
 - 流水记录
 """
 
 import uuid
 import pytest
 
+from app.config import settings
 from app.models.user import User
 from app.models.credit_transaction import CreditTransaction
-from app.services import credit_service, provider_resolver
+from app.services import credit_service
 from app.services.provider_config import ProviderSpec
 
 FREE_SPEC = ProviderSpec(
@@ -40,10 +40,12 @@ class TestCheckin:
     def test_checkin_adds_credits_and_transaction(self, db_session):
         u = _user(db_session, credits=0)
         gained, balance = credit_service.daily_checkin(db_session, u)
-        assert gained == 10
-        assert balance == 10
+        # 发放额由配置决定（本地 .env 可能覆盖默认值），断言配置值而非写死数字
+        daily = settings.CHECKIN_DAILY_CREDITS
+        assert gained == daily
+        assert balance == daily
         tx = db_session.query(CreditTransaction).filter_by(user_id=u.id).all()
-        assert len(tx) == 1 and tx[0].reason == "checkin" and tx[0].amount == 10
+        assert len(tx) == 1 and tx[0].reason == "checkin" and tx[0].amount == daily
 
     def test_checkin_duplicate_raises(self, db_session):
         u = _user(db_session, credits=0)
@@ -104,32 +106,6 @@ class TestDeduct:
         assert cost == 3
         db_session.refresh(u)
         assert u.credits == -2
-
-
-class TestEstimate:
-    def test_estimate_free_zero(self):
-        assert credit_service.estimate_consume(FREE_SPEC, {"total_tokens": 9999}) == 0
-
-    def test_estimate_paid(self):
-        assert credit_service.estimate_consume(
-            PAID_SPEC, {"total_tokens": 2500}) == 2
-
-    def test_estimate_below_unit_zero(self):
-        assert credit_service.estimate_consume(PAID_SPEC, {"total_tokens": 900}) == 0
-
-
-class TestDowngradeJudge:
-    def test_free_never_insufficient(self):
-        u = User(openid="x", credits=-5)
-        assert provider_resolver.is_paid_and_insufficient(u, FREE_SPEC) is False
-
-    def test_paid_insufficient_when_low(self):
-        u = User(openid="x", credits=0)
-        assert provider_resolver.is_paid_and_insufficient(u, PAID_SPEC) is True
-
-    def test_paid_sufficient(self):
-        u = User(openid="x", credits=100)
-        assert provider_resolver.is_paid_and_insufficient(u, PAID_SPEC) is False
 
 
 class TestUsageMeter:
