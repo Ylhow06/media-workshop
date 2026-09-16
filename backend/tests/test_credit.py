@@ -130,3 +130,46 @@ class TestDowngradeJudge:
     def test_paid_sufficient(self):
         u = User(openid="x", credits=100)
         assert provider_resolver.is_paid_and_insufficient(u, PAID_SPEC) is False
+
+
+class TestUsageMeter:
+    """计费回调要能被当作 on_usage 使用，同时可读累计扣减量（终止时回报消耗）"""
+
+    def test_hook_returns_meter_accumulating_across_calls(self, db_session):
+        u = _user(db_session, credits=100)
+        meter = credit_service.make_usage_hook(db_session, u.id, PAID_SPEC)
+        assert isinstance(meter, credit_service.UsageMeter)
+
+        meter({"total_tokens": 2000})      # 2 分
+        meter({"total_tokens": 3000})      # 3 分
+        assert meter.spent == 5
+        db_session.refresh(u)
+        assert u.credits == 95
+
+    def test_free_provider_never_spends(self, db_session):
+        u = _user(db_session, credits=5)
+        meter = credit_service.make_usage_hook(db_session, u.id, FREE_SPEC)
+        meter({"total_tokens": 9999})
+        assert meter.spent == 0
+        db_session.refresh(u)
+        assert u.credits == 5
+
+    def test_usage_without_tokens_not_spend(self, db_session):
+        u = _user(db_session, credits=5)
+        meter = credit_service.make_usage_hook(db_session, u.id, PAID_SPEC)
+        meter({})
+        assert meter.spent == 0
+
+    def test_billing_failure_does_not_raise_and_not_accumulate(self, db_session, monkeypatch):
+        """计费异常不得阻断主流程，也不得把未发生的扣减计入累计量"""
+        u = _user(db_session, credits=100)
+        meter = credit_service.make_usage_hook(db_session, u.id, PAID_SPEC)
+
+        def _boom(*args, **kwargs):
+            raise RuntimeError("db down")
+
+        monkeypatch.setattr(credit_service, "deduct_usage", _boom)
+        meter({"total_tokens": 2000})
+        assert meter.spent == 0
+        db_session.refresh(u)
+        assert u.credits == 100

@@ -30,7 +30,7 @@ from app.services.ffmpeg_service import detect_kind
 from app.services import credit_service
 from app.services.plan_store import store_plan, total_steps as plan_total_steps
 from app.services.planner import preview_plan
-from app.services.provider_resolver import resolve_for_call
+from app.services.provider_resolver import resolve_effective
 
 
 def _path_normalize(p: str) -> str:
@@ -136,20 +136,24 @@ async def preview_task(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """执行前预检（阶段6/7）：AI 判断需求是可规划(plan)还是需澄清(clarify)。不创建任务。
+    """执行前预检：AI 判断需求是可规划(plan)还是需澄清(clarify)。不创建任务。
 
     - 缺关键参数 → 返回 type=clarify + questions（前端追问后追加 clarify_history 再调）
     - 信息齐全 → 返回 type=plan + steps（底层 operation 列表，仅预览用）
-    - 预检也是 LLM 调用，按 provider 倍率扣分（阶段7，付费模型才扣）
+
+    Note:
+        预检本身也是一次 LLM 调用，按生效模型的倍率扣分；生效模型与本次消耗随响应
+        回报，前端据此提示降级、累加澄清消耗。
     """
-    # v1.3.1 F2：选模型唯一入口 provider_resolver（统一含积分闸门——余额不足降级默认免费）。
-    spec = resolve_for_call(user)
+    # 选模型唯一入口 provider_resolver，统一含积分闸门（余额不足降级默认免费）
+    resolution = resolve_effective(user)
+    spec = resolution.spec
     if spec is None:
         raise HTTPException(status_code=503, detail="AI 服务暂不可用，请稍后再试")
-    # 计费回调唯一入口：失败只记日志、不阻断预检
-    on_usage = credit_service.make_usage_hook(db, user.id, spec)
+    # 计费回调唯一入口：失败只记日志、不阻断预检；meter.spent 供前端累加澄清消耗
+    meter = credit_service.make_usage_hook(db, user.id, spec)
 
-    # v1.3：预检前已上传文件，解析 file_ids → 磁盘文件名清单（供 LLM 读到文件，减少无谓澄清）
+    # 预检前已上传文件，解析 file_ids → 磁盘文件名清单（供 LLM 读到文件，减少无谓澄清）
     filenames: list[str] = []
     for fid in req.file_ids:
         matches = [f for f in os.listdir(settings.UPLOAD_DIR) if f.startswith(fid)]
@@ -160,13 +164,18 @@ async def preview_task(
     try:
         result = await preview_plan(
             spec.provider_id, req.description, filenames, req.clarify_history,
-            on_usage=on_usage,
+            on_usage=meter,
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     except Exception:
         raise HTTPException(status_code=503, detail="AI 服务暂时不可用，请稍后再试")
-    # discriminated union 自动按 type 序列化为 plan/clarify
+
+    # 统一附带生效模型信息：多轮澄清期间每轮都会返回，前端只在最终 plan 时提示一次
+    result["effective_provider_id"] = spec.provider_id
+    result["effective_provider_name"] = spec.name
+    result["downgraded"] = resolution.downgraded
+    result["credits_spent"] = meter.spent
     return result
 
 
@@ -176,14 +185,18 @@ async def create_task(
     user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
-    """提交处理任务（v1.3）：按 user.provider_id 校验可用模型 → 创建任务 + task_files → 入队 arq"""
-    # 1. 服务可用性校验（v1.3.1 F2：选模型唯一入口 provider_resolver）。
-    #    统一含积分闸门：余额不足时 resolve_for_call 返回默认免费模型（仍非 None 放行），
-    #    仅当连默认免费模型都不可用时返回 None → 503。
-    if resolve_for_call(user) is None:
+    """提交处理任务：按 user.provider_id 校验可用模型 → 创建任务 + task_files → 入队 arq。
+
+    Note:
+        模型解析统一含积分闸门：余额不足时降级默认免费模型（仍非 None 放行），
+        仅当连默认免费模型都不可用时返回 None → 503。响应回报实际生效的模型。
+    """
+    # 1. 服务可用性校验（选模型唯一入口 provider_resolver）
+    resolution = resolve_effective(user)
+    if resolution.spec is None:
         raise HTTPException(status_code=503, detail="AI 模型服务暂不可用，请稍后再试")
 
-    # 2. 解析 file_ids（v1.2.0：file_ids 优先；v1.1.3：file_id 兼容）
+    # 2. 解析 file_ids（file_ids 优先，兼容单 file_id）
     file_ids = req.file_ids if req.file_ids else ([req.file_id] if req.file_id else [])
     if not file_ids:
         raise HTTPException(status_code=400, detail="file_ids 不能为空")
@@ -208,7 +221,7 @@ async def create_task(
         task_description=req.description,
         status="pending",
     )
-    # v1.3.0：预检确认快照提前落库（process_task 据此跳过二次 AI 拆解）
+    # 预检确认快照提前落库（process_task 据此跳过二次 AI 拆解）
     store_plan(task, req.preview_plan)
     db.add(task)
     db.commit()
@@ -232,7 +245,13 @@ async def create_task(
     if pool:
         await pool.enqueue_job("process_media_task", task_id)
 
-    return TaskCreateResponse(task_id=task_id, status="pending")
+    return TaskCreateResponse(
+        task_id=task_id,
+        status="pending",
+        effective_provider_id=resolution.spec.provider_id,
+        effective_provider_name=resolution.spec.name,
+        downgraded=resolution.downgraded,
+    )
 
 
 @router.get("", response_model=TaskListResponse)
@@ -338,8 +357,18 @@ async def reuse_task(
     user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
-    """继续处理：把旧任务结果文件复制为输入，创建独立的新任务（v1.2.4）。"""
-    # 1. 校验旧任务
+    """继续处理：把旧任务结果文件复制为输入，创建独立的新任务。
+
+    Note:
+        模型解析与 create_task 同源（含积分闸门），否则该路径会在负积分下继续使用
+        付费模型扣费；响应同样回报本次实际生效的模型。
+    """
+    # 1. 服务可用性校验（选模型唯一入口 provider_resolver）
+    resolution = resolve_effective(user)
+    if resolution.spec is None:
+        raise HTTPException(status_code=503, detail="AI 模型服务暂不可用，请稍后再试")
+
+    # 2. 校验旧任务
     task = cast(Task | None, db.query(Task).filter_by(task_id=task_id).first())
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
@@ -350,7 +379,7 @@ async def reuse_task(
     if not os.path.isfile(task.result_path):
         raise HTTPException(status_code=410, detail="结果文件已过期，请重新处理")
 
-    # 2. 复制结果文件到 UPLOAD_DIR，生成唯一 file_id
+    # 3. 复制结果文件到 UPLOAD_DIR，生成唯一 file_id
     result_ext = os.path.splitext(task.result_path)[1].lower()
     base_file_id = uuid.uuid4().hex
     base_filename = f"{base_file_id}{result_ext}"
@@ -358,7 +387,7 @@ async def reuse_task(
     shutil.copy2(task.result_path, base_input_path)
     base_size = os.path.getsize(base_input_path)
 
-    # 3. 解析新增 file_ids（与 create_task 相同的存在性校验）
+    # 4. 解析新增 file_ids（与 create_task 相同的存在性校验）
     new_inputs: list[tuple[str, str, int]] = []
     if req.file_ids:
         for fid in req.file_ids:
@@ -368,7 +397,7 @@ async def reuse_task(
             p = os.path.join(settings.UPLOAD_DIR, matches[0])
             new_inputs.append((p, matches[0], os.path.getsize(p)))
 
-    # 4. 创建新任务（结果副本为主文件，即 seq 0）
+    # 5. 创建新任务（结果副本为主文件，即 seq 0）
     new_task_id = uuid.uuid4().hex
     new_task = Task(
         user_id=user.id,
@@ -379,13 +408,13 @@ async def reuse_task(
         task_description=req.description,
         status="pending",
     )
-    # v1.3.0：reuse 同步支持预检确认快照（落库语义同 create_task）
+    # 预检确认快照落库语义同 create_task（有快照则执行期跳过二次 AI 拆解）
     store_plan(new_task, req.preview_plan)
     db.add(new_task)
     db.commit()
     db.refresh(new_task)
 
-    # 5. 写入 task_files：结果副本 seq 0，新增文件从 seq 1 起
+    # 6. 写入 task_files：结果副本 seq 0，新增文件从 seq 1 起
     all_inputs = [(base_input_path, os.path.basename(task.result_path), base_size)] + new_inputs
     all_file_ids = [base_file_id] + (req.file_ids or [])
     for seq, (path, name, size) in enumerate(all_inputs):
@@ -400,12 +429,18 @@ async def reuse_task(
         ))
     db.commit()
 
-    # 6. 入队 arq 异步任务
+    # 7. 入队 arq 异步任务
     pool = await get_arq_pool()
     if pool:
         await pool.enqueue_job("process_media_task", new_task_id)
 
-    return TaskCreateResponse(task_id=new_task_id, status="pending")
+    return TaskCreateResponse(
+        task_id=new_task_id,
+        status="pending",
+        effective_provider_id=resolution.spec.provider_id,
+        effective_provider_name=resolution.spec.name,
+        downgraded=resolution.downgraded,
+    )
 
 
 @router.delete("/{task_id}")

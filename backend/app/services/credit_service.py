@@ -9,7 +9,6 @@
 
 import logging
 from datetime import datetime
-from typing import Callable
 
 from sqlalchemy.orm import Session
 
@@ -120,27 +119,58 @@ def deduct_usage(
     return amount
 
 
+class UsageMeter:
+    """LLM usage 计费回调，并记录本次累计实际扣减量。
+
+    预检澄清是多轮 LLM 调用，终止时需要把「本次请求链路上已消耗的积分」回报给
+    用户（明示消耗、不退还），故回调除了扣分还要能读出累计量；计费本身仍走
+    deduct_usage 单一入口，不重复实现换算规则。
+
+    Attributes:
+        spent: 本实例累计实际扣减的积分（免费模型或响应无 usage 时为 0）。
+
+    Note:
+        实例本身即回调（实现 __call__），可直接作为 on_usage 传入 llm_service。
+    """
+
+    def __init__(
+        self,
+        db: Session,
+        user_id: int,
+        provider: ProviderSpec,
+        task_id: str | None = None,
+    ) -> None:
+        self._db = db
+        self._user_id = user_id
+        self._provider = provider
+        self._task_id = task_id
+        self.spent = 0
+
+    def __call__(self, usage: dict) -> None:
+        """按 usage 扣分并累加；计费失败只记日志，不阻断主流程。"""
+        try:
+            self.spent += deduct_usage(
+                self._db, self._user_id, self._provider, usage, task_id=self._task_id,
+            )
+        except Exception as e:
+            logger.warning(
+                "usage 计费失败 user=%s provider=%s task=%s: %s",
+                self._user_id, self._provider.provider_id, self._task_id, e,
+            )
+
+
 def make_usage_hook(
     db: Session,
     user_id: int,
     provider: ProviderSpec,
     task_id: str | None = None,
-) -> Callable[[dict], None]:
+) -> UsageMeter:
     """构造 LLM usage 计费回调（计费唯一入口）。
 
-    - 每次 LLM 调用返回 usage 时按 usage×credit_multiplier 扣分（免费/无 usage 不扣）
-    - 计费失败只记日志，不阻断主流程
+    Returns:
+        UsageMeter 实例：可作 on_usage 回调使用，并可通过 .spent 读取累计扣减量。
     """
-    def _hook(usage: dict) -> None:
-        try:
-            deduct_usage(db, user_id, provider, usage, task_id=task_id)
-        except Exception as e:
-            logger.warning(
-                "usage 计费失败 user=%s provider=%s task=%s: %s",
-                user_id, provider.provider_id, task_id, e,
-            )
-
-    return _hook
+    return UsageMeter(db, user_id, provider, task_id)
 
 
 def list_transactions(db: Session, user_id: int, limit: int = 50) -> list[CreditTransaction]:

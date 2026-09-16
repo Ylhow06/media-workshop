@@ -90,6 +90,12 @@ class Settings:
     # 新用户所选模型的默认 provider_id（指向 providers.yaml 的默认免费模型）
     DEFAULT_PROVIDER_ID: str = os.getenv("DEFAULT_PROVIDER_ID", "agnes")
 
+    # 执行前澄清的最大轮数：达到上限仍缺参则终止本次提交，提示用户改写描述。
+    # 追问无果必须有终点，否则前端会无限循环追问同一参数并持续计费。
+    MAX_CLARIFY_ROUNDS: int = int(os.getenv("MAX_CLARIFY_ROUNDS", "5"))
+    # 同一必填参数被重复追问的次数上限：达到即判「无效澄清」终止（不再调用 LLM）
+    MAX_SAME_PARAM_ASKS: int = int(os.getenv("MAX_SAME_PARAM_ASKS", "3"))
+
     # 应用日志级别（DEBUG/INFO/WARNING/ERROR，默认 INFO）
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO").upper()
 

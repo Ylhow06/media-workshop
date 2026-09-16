@@ -1,5 +1,7 @@
-from pydantic import BaseModel, Field
 from datetime import datetime
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, Field
 
 
 class TaskCreate(BaseModel):
@@ -80,17 +82,24 @@ class TaskListResponse(BaseModel):
 
 
 class TaskCreateResponse(BaseModel):
-    """任务提交成功响应"""
+    """任务提交成功响应。
+
+    effective_* 与 downgraded 回报本次实际生效的模型：积分不足或所选模型不可用时
+    后端会降级到默认免费模型，用户需要知道本次真正使用的是哪个模型。
+    """
     task_id: str
     status: str
+    effective_provider_id: str | None = None
+    effective_provider_name: str | None = None
+    downgraded: bool = False
 
 
-# ═══════════ 阶段6：预检澄清（不创建真实任务） ═══════════
+# ═══════════ 预检：执行前澄清/规划（不创建真实任务） ═══════════
 
 class TaskPreviewRequest(BaseModel):
-    """执行前预检请求（阶段6）"""
+    """执行前预检请求"""
     description: str
-    # v1.3：预检前先上传，携带已上传文件 id（多文件），供 LLM 读到真实文件名/类型
+    # 预检前先上传，携带已上传文件 id（多文件），供 LLM 读到真实文件名/类型
     file_ids: list[str] = Field(default_factory=list)
     clarify_history: list[dict] | None = None   # 前端追加的澄清上下文
 
@@ -111,17 +120,34 @@ class PreviewStep(BaseModel):
     describe: str | None = None         # v1.3.0(C)：自然语言步骤描述（前端展示用）
 
 
-class TaskPreviewPlan(BaseModel):
+class TaskPreviewBase(BaseModel):
+    """预检结果的公共字段。
+
+    effective_* 与 downgraded 由路由层回填：预检本身按生效模型调用一次 LLM，
+    降级与否必须让用户看见（否则用户以为在用付费模型）。
+    credits_spent 为本次预检请求实际扣减的积分，前端逐轮累加后随终止提示展示。
+    """
+    effective_provider_id: str | None = None
+    effective_provider_name: str | None = None
+    downgraded: bool = False
+    credits_spent: int = 0
+
+
+class TaskPreviewPlan(TaskPreviewBase):
     """预检：可直接规划"""
-    type: str = "plan"
+    type: Literal["plan"] = "plan"
     steps: list[PreviewStep]
 
 
-class TaskPreviewClarify(BaseModel):
+class TaskPreviewClarify(TaskPreviewBase):
     """预检：需澄清"""
-    type: str = "clarify"
+    type: Literal["clarify"] = "clarify"
     questions: list[PreviewQuestion]
 
 
-# 用 discriminated union 表达 plan/clarify 两种结果
-TaskPreviewResponse = TaskPreviewPlan | TaskPreviewClarify
+# 用 discriminated union 表达预检结果：type 必须声明为 Literal，否则多个成员
+# 共享 type 字段时 Pydantic 只能按字段匹配猜测，可能选错模型。
+TaskPreviewResponse = Annotated[
+    TaskPreviewPlan | TaskPreviewClarify,
+    Field(discriminator="type"),
+]

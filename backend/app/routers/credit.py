@@ -20,6 +20,7 @@ from app.schemas.credit import (
     CreditTransactionItem,
 )
 from app.services.provider_config import providers_config
+from app.services.provider_resolver import resolve_effective
 from app.services import credit_service
 
 router = APIRouter(prefix="/api", tags=["积分与模型"])
@@ -27,7 +28,13 @@ router = APIRouter(prefix="/api", tags=["积分与模型"])
 
 @router.get("/providers", response_model=list[ProviderInfo])
 async def list_providers(user: User = Depends(get_current_user)):
-    """返回可用模型列表（含当前选中）"""
+    """返回可用模型列表（含用户意愿 selected 与当前实际生效 effective）。
+
+    两者可能不一致：积分不足或所选模型不可用时，实际生效的是降级后的免费模型，
+    用户需要知道本次真正使用的是哪个模型。
+    """
+    resolution = resolve_effective(user)
+    effective_id = resolution.spec.provider_id if resolution.spec else None
     return [
         ProviderInfo(
             provider_id=p.provider_id,
@@ -36,6 +43,7 @@ async def list_providers(user: User = Depends(get_current_user)):
             is_default=p.is_default,
             credit_multiplier=p.credit_multiplier,
             selected=(user.provider_id == p.provider_id),
+            effective=(p.provider_id == effective_id),
         )
         for p in providers_config.providers
     ]
@@ -53,11 +61,18 @@ async def checkin(user: User = Depends(get_current_user), db: Session = Depends(
 
 @router.get("/credits", response_model=CreditsResponse)
 async def credits(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
-    """积分余额与今日签到状态"""
-    balance = credit_service.get_balance(db, user.id)
+    """积分余额与今日签到状态，并附当前是否处于降级状态。
+
+    降级信息随积分一起返回，前端积分卡与模型展示无需额外请求即可知道实际生效模型。
+    """
+    resolution = resolve_effective(user)
+    effective = resolution.spec
     return CreditsResponse(
-        balance=balance,
+        balance=credit_service.get_balance(db, user.id),
         today_checked=credit_service.has_checked_today(db, user.id),
+        downgraded=resolution.downgraded,
+        effective_provider_id=effective.provider_id if effective else None,
+        effective_provider_name=effective.name if effective else None,
     )
 
 
