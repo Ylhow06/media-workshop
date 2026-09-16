@@ -702,3 +702,24 @@
   margin-bottom: 8rpx;
   line-height: 1.5;
 }
+
+/* ═══════════ 澄清收敛：剩余次数提示 + 终止弹窗 ═══════════ */
+.clarify-remaining {
+  font-size: 24rpx;
+  color: var(--warning-color, #fa8c16);
+  padding: 0 32rpx 16rpx;
+  line-height: 1.5;
+}
+
+.terminate-body {
+  font-size: 28rpx;
+  color: var(--text-color);
+  line-height: 1.6;
+  word-break: break-all;
+}
+
+.terminate-spent {
+  margin-top: 20rpx;
+  font-size: 24rpx;
+  color: var(--text-secondary);
+}

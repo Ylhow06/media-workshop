@@ -36,7 +36,7 @@
     </view>
   </view>
 
-  <!-- v1.3：积分卡片 + 每日签到 -->
+  <!-- 积分卡片 + 每日签到 -->
   <view class="credits-card" wx:if="{{isLoggedIn}}">
     <view class="credits-left">
       <text class="credits-label">我的积分</text>
@@ -50,18 +50,27 @@
     >{{todayChecked ? '今日已签到' : '每日签到'}}</button>
   </view>
 
-  <!-- v1.3：AI 服务（平台内置模型，替换 v1.1.3 的自填 API Key） -->
+  <!-- 降级提示：实际生效模型与用户选择不一致时如实说明，并给出恢复路径 -->
+  <view class="credits-hint" wx:if="{{isLoggedIn && (downgradeReason || downgraded)}}">
+    <text wx:if="{{downgradeReason === 'credits'}}">积分不足，当前使用免费模型 {{effectiveProviderName}}；签到获取积分后可恢复</text>
+    <text wx:elif="{{downgradeReason === 'unavailable'}}">所选模型暂不可用，当前使用免费模型 {{effectiveProviderName}}</text>
+    <text wx:else>当前使用免费模型 {{effectiveProviderName}}</text>
+  </view>
+
+  <!-- AI 服务（平台内置模型，替换自填 API Key） -->
   <view class="section" wx:if="{{isLoggedIn}}">
     <view class="section-title">
       <text>AI 服务</text>
       <text class="status-badge" wx:if="{{selectedProvider}}">已选择模型</text>
     </view>
 
-    <!-- 当前模型展示 + 切换入口 -->
+    <!-- 当前生效模型展示 + 切换入口（降级时展示生效模型与实际原因） -->
     <view class="provider-row" bindtap="openProviderPicker">
       <view class="provider-row-left">
-        <text class="provider-name">{{selectedProvider}}</text>
-        <text class="provider-hint">点击可切换 AI 模型</text>
+        <text class="provider-name">{{effectiveProviderName || selectedProvider}}</text>
+        <text class="provider-hint" wx:if="{{downgradeReason === 'credits'}}">积分不足，当前使用免费模型</text>
+        <text class="provider-hint" wx:elif="{{downgradeReason === 'unavailable'}}">所选模型暂不可用，已切换免费模型</text>
+        <text class="provider-hint" wx:else>点击可切换 AI 模型</text>
       </view>
       <text class="arrow">›</text>
     </view>
@@ -142,17 +151,22 @@
     </view>
   </view>
 
-  <!-- v1.3：AI 模型选择弹窗 -->
+  <!-- AI 模型选择弹窗 -->
   <view class="provider-overlay" wx:if="{{showProviderPicker}}" bindtap="closeProviderPicker">
     <view class="provider-sheet" catchtap="">
       <view class="provider-sheet-header">
         <text class="provider-sheet-title">选择 AI 模型</text>
         <text class="provider-sheet-close" bindtap="closeProviderPicker">✕</text>
       </view>
+      <!-- 「当前生效」与「我的选择」分行说明，避免两个选中标记并存造成困惑 -->
+      <view class="provider-sheet-summary">
+        <text class="provider-sheet-summary-line">当前生效：{{effectiveProviderName || selectedProvider}}{{downgradeReason ? '（免费）' : ''}}</text>
+        <text class="provider-sheet-summary-line" wx:if="{{selectedProvider && selectedProvider !== effectiveProviderName}}">我的选择：{{selectedProvider}}</text>
+      </view>
       <view class="provider-sheet-hint">免费模型不消耗积分；付费模型按 token 计费，余额不足时自动使用免费模型。</view>
       <scroll-view class="provider-list" scroll-y>
         <view
-          class="provider-item {{item.provider_id === selectedProviderId ? 'active' : ''}}"
+          class="provider-item {{item.effective ? 'active' : ''}}"
           wx:for="{{providers}}"
           wx:key="provider_id"
           bindtap="selectProvider"
@@ -164,6 +178,8 @@
             <text class="provider-item-name">{{item.name}}</text>
             <text class="provider-item-tag {{item.is_free ? 'free' : 'paid'}}">{{item.is_free ? '免费' : '积分'}}</text>
             <text class="provider-item-tag fee" wx:if="{{!item.is_free}}">{{item.credit_multiplier}}x</text>
+            <text class="provider-item-tag free" wx:if="{{item.effective}}">当前生效</text>
+            <text class="provider-item-tag" wx:elif="{{item.selected}}">我的选择</text>
           </view>
         </view>
       </scroll-view>

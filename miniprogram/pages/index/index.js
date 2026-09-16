@@ -36,13 +36,18 @@ Page({
     audioDuration: 0,         // 总时长（秒），元数据加载后才有值
     audioCurrentText: '00:00',
     audioDurationText: '00:00',
-    // v1.3：预检澄清（preview → clarify 循环 → plan 确认 → 创建）
+    // 预检澄清（preview → clarify 循环 → plan 确认 → 创建）
     showClarifyPopup: false,
     clarifyQuestions: [],      // 当前需澄清的问题 [{key,question,input,options}]
     clarifySelect: {},         // key -> select 临时选中
     clarifyText: {},           // key -> text 输入值
     showPlanConfirm: false,
-    planSteps: []              // type=plan 的步骤 [{operation,params}]
+    planSteps: [],             // type=plan 的步骤 [{operation,params}]
+    // 澄清收敛与终止
+    clarifyRemaining: 0,       // 还剩几次补充机会（后端返回）
+    showTerminatePopup: false,
+    terminateMessage: '',      // 终止原因提示（含改写方向）
+    terminateSpent: 0          // 本次提交链路累计消耗的积分
   },
 
   chooseFile() {
@@ -306,108 +311,194 @@ Page({
     this.setData({ canSubmit: this.data.files.length > 0 && !!this.data.description.trim() });
   },
 
-  /** v1.3 入口：提交前先预检澄清（preview → clarify 循环 → plan 确认 → 创建）。
-   *  reuse 分支保持直提（描述通常已明确）。
+  /** 入口：提交前先预检澄清（preview → clarify 循环 → plan 确认 → 创建）。
+   *  继续处理同样走预检，只是输入多一个基础文件副本（up0）。
    */
   async submitTask() {
     this.stopAudio();                                     // 提交前停止试听
     if (this.data.processing) return;
 
-    // v1.2.4：继续处理状态 → 走 reuse 接口（直提，保持原流程）
-    if (this.data.canReuse && this.data.baseTaskId) {
-      this.setData({ processing: true });
-      try { await this.doCreateReuse(); }
-      finally { /* doCreate 内管理 processing */ }
-      return;
-    }
-
-    // 正常分支：预检澄清 → 确认 → 上传创建
+    // 上次因澄清终止而暂存的服务端文件：输入未变则直接复用，避免重复上传大文件
+    const staged = this._takeStaged();
     this.setData({ processing: true, status: 'pending' });
-    this.runPreviewAndCreate();
+    if (staged) return this.runPreviewAndCreate(staged);
+
+    if (this.data.canReuse && this.data.baseTaskId) return this.runReuseFlow();
+    return this.runFreshFlow();
   },
 
-  /** v1.3 执行 preview→clarify→plan 确认循环。
-   *  (甲) 预检前先上传全部文件拿 file_ids，preview 携带 file_ids 让 LLM 读到文件名；
-   *   plan 确认后用已上传的 file_ids 直接建任务（不重复上传）。取消/失败清理孤儿上传。
-   */
-  async runPreviewAndCreate() {
-    const history = [];                 // 已累积澄清问答，发给后端作上下文
-    this._clarifyResolve = null;
-    this._planResolve = null;
-    this._proceedCreate = false;
-    let uploadedIds = [];
-    let taskCreated = false;
+  /** 输入签名：文件集合与提交模式未变时，上次暂存的服务端文件仍可复用 */
+  _inputSignature() {
+    const paths = (this.data.files || []).map((f) => f.path).join('|');
+    return `${paths}#${this.data.canReuse ? this.data.baseTaskId : ''}`;
+  },
+
+  /** 取上次澄清终止时暂存的服务端文件；输入已变则清理旧暂存，避免孤儿长期堆积 */
+  _takeStaged() {
+    const ctx = this._stagedCtx;
+    const same = this._stagedSig && this._stagedSig === this._inputSignature();
+    this._stagedSig = '';
+    this._stagedCtx = null;
+    if (!ctx) return null;
+    if (!same) {
+      this.cleanupUploadedFiles(ctx.fileIds);
+      return null;
+    }
+    return ctx;
+  },
+
+  /** 普通提交：上传全部文件（顺序即 upN）后进入预检流程 */
+  async runFreshFlow() {
+    const fileIds = [];
     try {
-      // (甲) 先上传全部文件，拿到 file_ids（后续 preview / create 复用）
       for (const f of this.data.files) {
-        const uploadRes = await this.uploadFile(f.path);
-        uploadedIds.push(uploadRes.file_id);
+        fileIds.push((await this.uploadFile(f.path)).file_id);
       }
-      if (uploadedIds.length === 0) {
-        this.setData({ processing: false });
+      if (fileIds.length === 0) {
+        this.setData({ processing: false, status: '' });
         wx.showToast({ title: '没有可处理的上传文件', icon: 'none' });
         return;
       }
+      return this.runPreviewAndCreate({ reuseTaskId: '', baseFileId: '', fileIds });
+    } catch (e) {
+      if (fileIds.length) await this.cleanupUploadedFiles(fileIds);
+      this.setData({ processing: false, status: '' });
+      wx.showToast({ title: (e && e.detail) || '文件上传失败，请重试', icon: 'none' });
+    }
+  },
 
+  /** 继续处理：预置基础文件副本（up0）后再上传新增文件（up1 起），
+   *  使引用编号与普通提交完全一致，从而复用同一套预检流程与确认快照。
+   */
+  async runReuseFlow() {
+    const fileIds = [];
+    try {
+      const base = await app.request('/api/tasks/' + this.data.baseTaskId + '/reuse/prepare', 'POST');
+      fileIds.push(base.file_id);
+      for (const f of this.data.files) {
+        fileIds.push((await this.uploadFile(f.path)).file_id);
+      }
+      return this.runPreviewAndCreate({
+        reuseTaskId: this.data.baseTaskId,
+        baseFileId: base.file_id,
+        fileIds,
+      });
+    } catch (e) {
+      if (fileIds.length) await this.cleanupUploadedFiles(fileIds);
+      this.setData({ processing: false, status: '' });
+      wx.showToast({ title: (e && e.detail) || '继续处理失败，请重试', icon: 'none' });
+    }
+  },
+
+  /** 执行 preview → clarify（≤ MAX_CLARIFY_ROUNDS 轮）→ plan 确认 → 创建。
+   *
+   *  ctx.fileIds 为已就绪的服务端文件（继续处理时首个是基础文件副本 up0），
+   *  因此本方法不再负责上传。澄清无法收敛时由后端返回 terminated：此时**不清理文件**，
+   *  而是暂存 id 供用户改写描述后重试时复用（避免重传大文件）。
+   */
+  async runPreviewAndCreate(ctx) {
+    const fileIds = ctx.fileIds || [];
+    const history = [];                 // 已累积澄清问答，发给后端作上下文
+    let round = 0;                      // 已完成的澄清轮数
+    let spentTotal = 0;                 // 本次提交链路累计消耗的积分
+    let lastAnswers = [];               // 上一轮提交的答案（后端据此判「是否提供有效信息」）
+    let taskCreated = false;
+    this._clarifyResolve = null;
+    this._planResolve = null;
+    this._proceedCreate = false;
+    this._pendingDowngrade = '';
+
+    try {
       for (;;) {
+        if (round >= constants.MAX_CLARIFY_ROUNDS) {
+          // 双保险：后端同样会在超限时拒收，此处提前收尾省一次无意义往返
+          this.showTerminate(constants.CLARIFY_LIMIT_MESSAGE, spentTotal, ctx);
+          return;
+        }
         const res = await app.request('/api/tasks/preview', 'POST', {
           description: this.data.description,
-          file_ids: uploadedIds,        // (甲) 让 LLM 读到真实文件名，减少无谓澄清
+          file_ids: fileIds,            // 让 LLM 读到真实文件名，减少无谓澄清
           clarify_history: history,
+          clarify_round: round,
+          last_answers: lastAnswers,
         });
+        spentTotal += res.credits_spent || 0;
+
+        if (res.type === 'terminated') {
+          this.showTerminate(res.message, spentTotal, ctx);
+          return;
+        }
         if (res.type === 'clarify') {
+          round += 1;
           // 渲染澄清问题，等待用户填写
           await new Promise((resolve) => {
             this._clarifyResolve = resolve;
             this.setData({
               showClarifyPopup: true,
               clarifyQuestions: res.questions || [],
+              clarifyRemaining: res.remaining_rounds || 0,
               clarifySelect: {},
               clarifyText: {},
             });
           });
-          // 用户提交的答案并入 history
-          const answers = this._clarifyAnswer || [];
-          answers.forEach((a) => history.push({ key: a.key, question: a.question, answer: a.answer }));
+          lastAnswers = this._clarifyAnswer || [];
+          lastAnswers.forEach((a) => history.push(a));
           this._clarifyAnswer = null;
           if (this._previewCancelled) { this._previewCancelled = false; break; }
           continue;
         }
-        // type === 'plan'
+
+        // type === 'plan'：确认弹窗展示步骤，用户确认后创建
+        this._pendingDowngrade = res.downgraded ? (res.effective_provider_name || '') : '';
         await new Promise((resolve) => {
           this._planResolve = resolve;
           this.setData({ showPlanConfirm: true, planSteps: (res.steps || []) });
         });
         break;
       }
+
       if (!this._proceedCreate) {
         // plan 取消 / 澄清取消 → 清理本次孤儿上传
-        if (uploadedIds.length > 0) await this.cleanupUploadedFiles(uploadedIds);
+        await this.cleanupUploadedFiles(fileIds);
         this.setData({ processing: false });
         return;
       }
 
-      // plan 确认：用已上传的 file_ids 直接建任务（不再重复上传）；
-      // v1.3：把确认的预览 plan（含 sources）随创建回传，后端据此直采执行（不再二次 AI 拆解）。
-      // 只回传执行必需字段，剥离仅展示用的 describe，避免其落入 task.plan。
+      // 只回传执行必需字段，剥离仅展示用的 describe，避免其落入 task.plan
       const planForExec = (this.data.planSteps || []).map((s) => ({
         operation: s.operation,
         params: s.params || {},
         sources: s.sources || [],
       }));
-      const taskRes = await app.request('/api/tasks', 'POST', {
-        file_ids: uploadedIds,
-        description: this.data.description,
-        original_filename: this.data.files[0].name,
-        preview_plan: planForExec,
-      });
+      let taskRes;
+      if (ctx.reuseTaskId) {
+        taskRes = await app.request('/api/tasks/' + ctx.reuseTaskId + '/reuse', 'POST', {
+          description: this.data.description,
+          base_file_id: ctx.baseFileId,
+          file_ids: fileIds.slice(1),        // 首个是预置的基础文件副本
+          preview_plan: planForExec,
+        });
+      } else {
+        taskRes = await app.request('/api/tasks', 'POST', {
+          file_ids: fileIds,
+          description: this.data.description,
+          original_filename: (this.data.files[0] && this.data.files[0].name) || '',
+          preview_plan: planForExec,
+        });
+      }
       taskCreated = true;
-      uploadedIds = [];                 // 已归属任务，不再清理
-      this.setData({ taskId: taskRes.task_id, status: 'pending', processing: false });
+      this.setData({
+        taskId: taskRes.task_id,
+        status: 'pending',
+        processing: false,
+        canReuse: false,
+        baseTaskId: '',
+        baseResultName: '',
+      });
       this.startPolling(taskRes.task_id);
     } catch (e) {
       // 网络失败或 422 等 → 清理未归属任务的孤儿上传
-      if (!taskCreated && uploadedIds.length > 0) await this.cleanupUploadedFiles(uploadedIds);
+      if (!taskCreated && fileIds.length) await this.cleanupUploadedFiles(fileIds);
       this.setData({ processing: false, status: '' });
       wx.showToast({ title: (e && e.detail) || '预检失败，请重试', icon: 'none' });
     }
@@ -445,10 +536,18 @@ Page({
     if (this._clarifyResolve) { const r = this._clarifyResolve; this._clarifyResolve = null; r(); }
   },
 
-  /** plan 确认：执行创建 */
+  /** plan 确认：执行创建。积分不足降级只在此时提示一次，多轮澄清期间不重复打扰 */
   onConfirmPlan() {
     this._proceedCreate = true;
     this.setData({ showPlanConfirm: false });
+    if (this._pendingDowngrade) {
+      wx.showToast({
+        title: `积分不足，本次已使用免费模型 ${this._pendingDowngrade}`,
+        icon: 'none',
+        duration: 2500,
+      });
+      this._pendingDowngrade = '';
+    }
     if (this._planResolve) { const r = this._planResolve; this._planResolve = null; r(); }
   },
 
@@ -459,34 +558,23 @@ Page({
     if (this._planResolve) { const r = this._planResolve; this._planResolve = null; r(); }
   },
 
-  /** v1.2.4 reuse 直提（预检不适用于重复处理场景的直接提交） */
-  async doCreateReuse() {
-    const uploadedIds = [];
-    let taskCreated = false;
-    try {
-      for (const f of this.data.files) {
-        const uploadRes = await this.uploadFile(f.path);
-        uploadedIds.push(uploadRes.file_id);
-      }
-      const taskRes = await app.request('/api/tasks/' + this.data.baseTaskId + '/reuse', 'POST', {
-        description: this.data.description,
-        file_ids: uploadedIds,
-      });
-      taskCreated = true;
-      this.setData({
-        taskId: taskRes.task_id,
-        status: 'pending',
-        canReuse: false,
-        baseTaskId: '',
-        baseResultName: '',
-        processing: false,
-      });
-      this.startPolling(taskRes.task_id);
-    } catch (e) {
-      if (!taskCreated && uploadedIds.length > 0) await this.cleanupUploadedFiles(uploadedIds);
-      this.setData({ processing: false, status: '' });
-      wx.showToast({ title: (e && e.detail) || '提交失败', icon: 'none' });
-    }
+  /** 澄清终止：保留描述与已暂存文件（下次提交直接复用），仅清空澄清答案 */
+  showTerminate(message, spent, ctx) {
+    this._stagedSig = this._inputSignature();
+    this._stagedCtx = ctx;
+    this.setData({
+      processing: false,
+      clarifySelect: {},
+      clarifyText: {},
+      showTerminatePopup: true,
+      terminateMessage: message || constants.CLARIFY_LIMIT_MESSAGE,
+      terminateSpent: spent || 0,
+    });
+  },
+
+  /** 关闭终止提示，回到可编辑状态（描述与文件均已保留） */
+  closeTerminatePopup() {
+    this.setData({ showTerminatePopup: false });
   },
 
 

@@ -764,6 +764,29 @@
   line-height: 1.5;
 }
 
+.provider-sheet-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  padding: 0 30rpx 16rpx;
+}
+
+.provider-sheet-summary-line {
+  font-size: 26rpx;
+  color: var(--text-color);
+  line-height: 1.5;
+}
+
+.credits-hint {
+  margin: 12rpx 20rpx 0;
+  padding: 16rpx 24rpx;
+  border-radius: var(--radius-sm);
+  background: rgba(250, 140, 22, 0.1);
+  font-size: 24rpx;
+  color: var(--warning-color, #fa8c16);
+  line-height: 1.5;
+}
+
 .provider-list {
   max-height: 50vh;
   padding: 0 30rpx;

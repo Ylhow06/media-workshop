@@ -7,10 +7,14 @@ Page({
     isLoggedIn: false,
     nickname: '',
     avatarUrl: '',
-    // v1.3：平台内置模型（替换用户自填 API Key）
+    // 平台内置模型（替换用户自填 API Key）
     providers: [],            // GET /api/providers
-    selectedProviderId: '',   // 当前选中的 provider_id
-    selectedProvider: '',     // 当前选中模型的展示名
+    selectedProviderId: '',   // 用户选择的 provider_id（意愿）
+    selectedProvider: '',     // 用户选择模型的展示名
+    effectiveProviderId: '',  // 当前实际生效的 provider_id（积分不足或所选不可用时降级）
+    effectiveProviderName: '',
+    downgradeReason: '',      // '' | 'credits'（积分不足）| 'unavailable'（所选不可用）
+    downgraded: false,        // 是否处于降级状态（来自积分接口）
     showProviderPicker: false,
     pickingProvider: false,
     // v1.3：积分签到
@@ -125,15 +129,24 @@ Page({
       });
   },
 
-  /** v1.3：加载平台可用模型列表 */
+  /** 加载模型列表：区分「用户选择」与「当前实际生效」，并派生降级归因 */
   async loadProviders() {
     try {
       const res = await app.request('/api/providers');
-      const sel = res.find((p) => p.selected) || res[0] || {};
+      const selected = res.find((p) => p.selected) || res[0] || {};
+      const effective = res.find((p) => p.effective) || {};
+      const dropped = !!effective.provider_id && effective.provider_id !== selected.provider_id;
+      // 归因：所选为付费而生效为免费 → 积分不足；其余降级视为所选模型暂不可用
+      const reason = dropped
+        ? ((!selected.is_free && effective.is_free) ? 'credits' : 'unavailable')
+        : '';
       this.setData({
         providers: res,
-        selectedProviderId: sel.provider_id || '',
-        selectedProvider: sel.name || '',
+        selectedProviderId: selected.provider_id || '',
+        selectedProvider: selected.name || '',
+        effectiveProviderId: effective.provider_id || '',
+        effectiveProviderName: effective.name || '',
+        downgradeReason: reason,
       });
     } catch (e) { /* 未登录或网络错误忽略 */ }
   },
@@ -142,13 +155,22 @@ Page({
   closeProviderPicker() { this.setData({ showProviderPicker: false }); },
 
   /** 选择平台模型（切换）
-   * 切换前先查余额：免费模型可直接切；付费模型若余额不足给提示但仍允许选
-   * （实际执行时 process_task 会按协议 V4 自动降级免费）。
+   *  付费模型余额不足时后端返回 503 与具体原因，前端原样提示
+   *  （如「积分不足，签到获取积分后可切换」），不做本地放行。
    */
   async selectProvider(e) {
     const { id, name, is_free: isFree } = e.currentTarget.dataset;
     if (this.data.pickingProvider) return;
     if (id === this.data.selectedProviderId) {
+      // 已是所选模型：若此刻正被降级，需说明为何不是它在生效，否则用户点了没反应
+      if (this.data.downgradeReason) {
+        wx.showToast({
+          title: this.data.downgradeReason === 'credits'
+            ? '积分不足，暂无法使用该模型；签到后可恢复'
+            : '该模型暂不可用，请稍后再试',
+          icon: 'none',
+        });
+      }
       this.closeProviderPicker();
       return;
     }
@@ -172,13 +194,14 @@ Page({
     }
   },
 
-  /** v1.3：加载积分余额与今日签到状态 */
+  /** 加载积分余额、签到状态与降级标记（降级信息随积分一并返回，无需额外请求） */
   async loadCredits() {
     try {
       const res = await app.request('/api/credits');
       this.setData({
         credits: res.balance || 0,
         todayChecked: !!res.today_checked,
+        downgraded: !!res.downgraded,
       });
     } catch (e) { /* 未登录或网络错误忽略 */ }
   },
@@ -195,6 +218,9 @@ Page({
         checkingIn: false,
       });
       wx.showToast({ title: `签到成功 +${res.gained}`, icon: 'success' });
+      // 积分回血后实际生效模型可能随之恢复，刷新展示避免提示滞后
+      this.loadProviders();
+      this.loadCredits();
     } catch (err) {
       this.setData({ checkingIn: false });
       wx.showToast({ title: err.detail || '签到失败', icon: 'none' });
@@ -300,6 +326,11 @@ Page({
             avatarUrl: '',
             providers: [],
             selectedProviderId: '',
+            selectedProvider: '',
+            effectiveProviderId: '',
+            effectiveProviderName: '',
+            downgradeReason: '',
+            downgraded: false,
             showProviderPicker: false,
             credits: 0,
             todayChecked: false,

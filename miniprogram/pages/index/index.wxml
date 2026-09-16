@@ -163,6 +163,9 @@
         <text class="clarify-title">还需确认几个信息</text>
         <text class="clarify-close" bindtap="closeClarifyPopup">✕</text>
       </view>
+      <view class="clarify-remaining" wx:if="{{clarifyRemaining <= 1}}">
+        {{clarifyRemaining === 0 ? '这是最后一轮补充，请尽量写清关键信息' : '仅剩 1 轮补充机会，请尽量写清关键信息'}}
+      </view>
       <scroll-view class="clarify-body" scroll-y>
         <view class="clarify-q" wx:for="{{clarifyQuestions}}" wx:key="key" wx:for-item="q">
           <text class="clarify-q-text">{{q.question}}</text>
@@ -205,6 +208,18 @@
       </scroll-view>
       <button class="plan-confirm" bindtap="onConfirmPlan">确认处理</button>
       <view class="plan-cancel" bindtap="closePlanConfirm">取消</view>
+    </view>
+  </view>
+
+  <!-- 澄清终止：多次补充仍无法确定方案时，引导用户改写描述后重试 -->
+  <view class="plan-mask" wx:if="{{showTerminatePopup}}">
+    <view class="plan-modal">
+      <view class="plan-header">
+        <text class="plan-title">描述信息不足</text>
+      </view>
+      <view class="terminate-body">{{terminateMessage}}</view>
+      <view class="terminate-spent" wx:if="{{terminateSpent > 0}}">本次澄清已消耗 {{terminateSpent}} 积分</view>
+      <button class="plan-confirm" bindtap="closeTerminatePopup">修改描述</button>
     </view>
   </view>
 </view>
