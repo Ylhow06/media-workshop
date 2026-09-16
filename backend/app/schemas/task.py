@@ -102,6 +102,8 @@ class TaskPreviewRequest(BaseModel):
     # 预检前先上传，携带已上传文件 id（多文件），供 LLM 读到真实文件名/类型
     file_ids: list[str] = Field(default_factory=list)
     clarify_history: list[dict] | None = None   # 前端追加的澄清上下文
+    clarify_round: int = 0                      # 已完成的澄清轮数（首次 0，后端据此裁决上限）
+    last_answers: list[dict] | None = None      # 本轮提交的答案（判定「是否提供有效信息」）
 
 
 class PreviewQuestion(BaseModel):
@@ -143,11 +145,26 @@ class TaskPreviewClarify(TaskPreviewBase):
     """预检：需澄清"""
     type: Literal["clarify"] = "clarify"
     questions: list[PreviewQuestion]
+    clarify_round: int = 1        # 本次是第几轮澄清（1 起）
+    remaining_rounds: int = 0     # 还剩几次补充机会，供前端展示进度
+
+
+class TaskPreviewTerminated(TaskPreviewBase):
+    """预检：无法澄清，终止本次提交
+
+    由后端在「轮次上限」或「无效澄清」时给出，或由模型 decision=give_up 触发。
+    reason 供前端区分文案来源，message 为面向用户的提示（含改写方向），
+    missing 为仍缺的参数中文名（模型自拟问题可能为空列表）。
+    """
+    type: Literal["terminated"] = "terminated"
+    reason: Literal["clarify_limit", "invalid_answers", "give_up"]
+    message: str
+    missing: list[str] = []
 
 
 # 用 discriminated union 表达预检结果：type 必须声明为 Literal，否则多个成员
 # 共享 type 字段时 Pydantic 只能按字段匹配猜测，可能选错模型。
 TaskPreviewResponse = Annotated[
-    TaskPreviewPlan | TaskPreviewClarify,
+    TaskPreviewPlan | TaskPreviewClarify | TaskPreviewTerminated,
     Field(discriminator="type"),
 ]

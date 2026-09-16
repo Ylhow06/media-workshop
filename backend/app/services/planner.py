@@ -5,15 +5,17 @@
 - 用 8 个通用 tool（prompts.TOOLS）让 AI 一次返回多个 tool_calls（数组顺序即执行顺序）
 - 每个 tool_call 经 tool_mapping.resolve 映射回底层 operation 有序 steps
 - 无 tool_call（AI 表示暂不支持等）→ 抛 ValueError(UNSUPPORTED_MESSAGE)
-- preview_plan 用专用 preview_response tool 做执行前预检（可规划 plan / 需澄清 clarify）
+- preview_plan 用专用 preview_response tool 做执行前预检
+  （可规划 plan / 需澄清 clarify / 无法澄清 terminated）
 """
 
 import json
 import logging
 from typing import cast
 
+from app.config import settings
 from app.services.llm_service import chat_completions
-from app.services.operation_config import missing_required_params
+from app.services.operation_config import missing_required_params, ops_config
 from app.services.operation_labels import (
     describe_step,
     operation_name,
@@ -269,6 +271,9 @@ _PREVIEW_SYSTEM = (
     "单步即可完成则只给 1 步。\n"
     "- 若缺少执行所必需的关键参数（如压缩要目标质量/大小、加水印要水印文字与位置、"
     "变速要倍速等），输出 decision=clarify，列出最多 3 个最关键的澄清问题。\n"
+    "- 若用户补充的内容与需求无关、或信息仍不足以确定唯一可执行方案（继续追问也无法收敛），"
+    "输出 decision=give_up，并在 reason 说明无法确定的原因、在 suggestion 给出改写建议；"
+    "不要为了凑齐参数反复追问同一个问题。\n"
     "- clarify 的每个 question 需给唯一 key、面向用户的中文问题 question、输入形式 "
     "input(text 自由文本 / select 下拉) 与 options(select 时的候选项)。"
     "若该问题就是某步骤的必填参数，key 尽量用其标准参数键（speed/text/volume/"
@@ -331,14 +336,15 @@ PREVIEW_TOOL = {
     "type": "function",
     "function": {
         "name": "preview_response",
-        "description": "返回预检结论：信息齐全给 plan(步骤)，缺必要参数给 clarify(澄清问题)",
+        "description": "返回预检结论：信息齐全给 plan(步骤)，缺必要参数给 clarify(澄清问题)，"
+                       "无法确定方案给 give_up(放弃澄清)",
         "parameters": {
             "type": "object",
             "properties": {
                 "decision": {
                     "type": "string",
-                    "enum": ["plan", "clarify"],
-                    "description": "plan=可直接执行；clarify=需先澄清",
+                    "enum": ["plan", "clarify", "give_up"],
+                    "description": "plan=可直接执行；clarify=需先澄清；give_up=无法确定方案，放弃澄清",
                 },
                 "steps": {
                     "type": "array",
@@ -377,6 +383,14 @@ PREVIEW_TOOL = {
                     },
                     "description": "[decision=clarify] 需澄清的问题（最多3个）",
                 },
+                "reason": {
+                    "type": "string",
+                    "description": "[decision=give_up] 无法确定方案的原因（面向用户说明）",
+                },
+                "suggestion": {
+                    "type": "string",
+                    "description": "[decision=give_up] 改写建议（提示用户补充哪类关键信息）",
+                },
             },
             "required": ["decision"],
         },
@@ -384,25 +398,224 @@ PREVIEW_TOOL = {
 }
 
 
+# ─── 澄清收敛：轮次上限 + 无效澄清的确定性判定 ───
+#
+# 预检无服务端状态，轮次与历史全部由请求携带，故此处的裁决是「可重放」的纯函数：
+# 同样的请求必得同样的结论。追问无果必须有终点，否则前端会无限循环追问同一参数
+# 并持续计费；除模型自身可 give_up 外，后端再用确定性规则兜底且不消耗 LLM 调用。
+
+_REQUIRED_KEY_PREFIX = "required_"
+
+# 终止提示里统一给出改写方向，把用户最容易漏写的参数类型点名，降低二次提交成本
+_REWRITE_HINT = (
+    "请修改任务描述后重新提交，例如直接写清关键参数"
+    "（如倍速数值、水印文字与位置、目标格式或分辨率等）。"
+)
+
+
+def _answer_is_empty(answer) -> bool:
+    """答案是否为空（None 与纯空白串视为空）"""
+    return answer is None or (isinstance(answer, str) and not answer.strip())
+
+
+def _required_entries(entries: list[dict] | None) -> list[dict]:
+    """取出自动澄清条目（key 形如 required_<operation>_<param>）"""
+    return [
+        e for e in (entries or [])
+        if isinstance(e, dict) and isinstance(e.get("key"), str)
+        and e["key"].startswith(_REQUIRED_KEY_PREFIX)
+    ]
+
+
+def _history_answers(history: list[dict] | None, key: str) -> list:
+    """history 中该键的历次答案（按时间顺序），用于判断「上次是否也答空」"""
+    return [
+        e.get("answer") for e in (history or [])
+        if isinstance(e, dict) and e.get("key") == key
+    ]
+
+
+def _parse_required_key(key: str) -> tuple[str, str] | None:
+    """把 required_<operation>_<param> 还原为 (operation, param)。
+
+    操作名本身含下划线（如 add_image_watermark），无法用 split 切分，故按已声明的
+    operation 做前缀匹配并取最长命中，避免把 add_image_watermark 误判成 add。
+
+    Returns:
+        (operation, param)；无法匹配任何已声明 operation 时返回 None。
+    """
+    body = key[len(_REQUIRED_KEY_PREFIX):]
+    matched: tuple[str, str] | None = None
+    for op in ops_config.operations:
+        prefix = f"{op}_"
+        if body.startswith(prefix) and (matched is None or len(op) > len(matched[0])):
+            matched = (op, body[len(prefix):])
+    return matched
+
+
+def _missing_labels(*sources: list[dict] | None) -> list[str]:
+    """列出「仍缺」的必填参数中文名，供终止提示指明还缺什么。
+
+    按来源顺序推进语义（先历史、后本轮答案）：某键最后一次出现时答案为非空即视为
+    已答，从缺失中移除。标签取「操作名·参数名」，用户才看得懂缺的是哪个参数。
+
+    Returns:
+        中文标签列表（去重，保持首次出现顺序）。
+    """
+    pending: dict[str, None] = {}
+    for source in sources:
+        for entry in _required_entries(source):
+            key = entry["key"]
+            if _answer_is_empty(entry.get("answer")):
+                pending.setdefault(key, None)
+            else:
+                pending.pop(key, None)
+
+    labels: list[str] = []
+    for key in pending:
+        parsed = _parse_required_key(key)
+        if parsed is None:
+            continue
+        operation, param = parsed
+        labels.append(f"{operation_name(operation)}·{param_label(param)}")
+    return labels
+
+
+def _clarify_limit_message() -> str:
+    """达到轮次上限的终止文案"""
+    return (
+        f"补充信息已达 {settings.MAX_CLARIFY_ROUNDS} 轮上限，仍无法确定可执行的处理方案。"
+        + _REWRITE_HINT
+    )
+
+
+def _invalid_answers_message(missing: list[str]) -> str:
+    """无效澄清的终止文案：有明确缺失时逐项点名，否则说明是「追问无果」
+
+    两种情形都要覆盖：用户只管提交空表单（有缺失项），以及用户每次都答了但模型
+    仍在追问同一参数（无缺失项）——后者说「未提供有效信息」并不准确。
+    """
+    head = (
+        f"仍缺少必要信息：{'、'.join(missing)}。"
+        if missing else "围绕同一信息的补充已达上限，仍无法据此确定处理方案。"
+    )
+    return head + _REWRITE_HINT
+
+
+def _give_up_message(args: dict) -> str:
+    """模型主动放弃的终止文案：拼接模型给出的原因与改写建议，缺失时回退通用提示"""
+    reason = str(args.get("reason") or "").strip()
+    suggestion = str(args.get("suggestion") or "").strip()
+    parts = [p for p in (reason, suggestion) if p]
+    if parts:
+        return "".join(parts)
+    return "当前描述的信息不足以确定可执行的处理方案。" + _REWRITE_HINT
+
+
+def _invalid_clarify_reason(
+    clarify_history: list[dict] | None,
+    last_answers: list[dict] | None,
+) -> str | None:
+    """确定性判定「无效澄清」，命中即返回面向用户的终止说明。
+
+    只依赖请求携带的数据即可判定，命中后无需再调用 LLM：
+    - 本轮提交的答案全部为空：用户未提供任何新信息，继续追问只会重复消耗；
+    - 某自动澄清键上次已被问过且答案为空，本轮再次被问且仍为空；
+    - 某自动澄清键累计被追问达 MAX_SAME_PARAM_ASKS 次（兜底非连续的重复追问）。
+
+    Note:
+        前两条只覆盖 required_ 键；模型自拟的语义问题（非必填参数）由 give_up 与
+        轮次上限兜底，避免后端对语义类问题做关键词判断。
+
+    Returns:
+        终止说明；未命中返回 None。
+    """
+    submitted = [e for e in (last_answers or []) if isinstance(e, dict)]
+    if submitted and all(_answer_is_empty(e.get("answer")) for e in submitted):
+        return _invalid_answers_message(_missing_labels(clarify_history, last_answers))
+
+    missing = _missing_labels(clarify_history, last_answers)
+    current = _required_entries(last_answers)
+    for entry in current:
+        if not _answer_is_empty(entry.get("answer")):
+            continue
+        previous = _history_answers(clarify_history, entry["key"])
+        if previous and _answer_is_empty(previous[-1]):
+            return _invalid_answers_message(missing)
+
+    asks: dict[str, int] = {}
+    for entry in _required_entries(clarify_history) + current:
+        asks[entry["key"]] = asks.get(entry["key"], 0) + 1
+    if any(count >= settings.MAX_SAME_PARAM_ASKS for count in asks.values()):
+        return _invalid_answers_message(missing)
+
+    return None
+
+
+def _clarify_result(questions: list[dict], clarify_round: int) -> dict:
+    """构造澄清结果（带轮次与剩余次数，前端据此展示进度并自我限流）"""
+    return {
+        "type": "clarify",
+        "questions": questions,
+        "clarify_round": clarify_round + 1,
+        "remaining_rounds": max(0, settings.MAX_CLARIFY_ROUNDS - clarify_round - 1),
+    }
+
+
+def _terminated(reason: str, message: str, missing: list[str] | None = None) -> dict:
+    """构造终止结果（与 plan/clarify 并列的第三种预检结论）"""
+    return {
+        "type": "terminated",
+        "reason": reason,
+        "message": message,
+        "missing": missing or [],
+    }
+
+
 async def preview_plan(
     provider_id: str,
     description: str,
     filenames: list[str] | None = None,
     clarify_history: list[dict] | None = None,
+    clarify_round: int = 0,
+    last_answers: list[dict] | None = None,
     on_usage=None,
 ) -> dict:
-    """执行前预检：AI 判断需求是可规划(plan)还是需澄清(clarify)。
+    """执行前预检：AI 判断需求可规划(plan)、需澄清(clarify)或无法澄清(terminated)。
+
+    预检无服务端状态，澄清轮次由请求携带并在此裁决：达到轮数上限或命中无效澄清规则时
+    直接终止且**不调用 LLM**——既省一次调用，也让「追问无果」有确定终点。
 
     Args:
         provider_id: 平台内置模型 provider_id
         description: 用户任务描述
         filenames: 已上传文件磁盘名清单（顺序 0 起，供 LLM 读到文件名/类型，减少无谓澄清）
         clarify_history: 前端追加的澄清回答上下文（列表，保留返回给用户）
+        clarify_round: 已完成的澄清轮数（首次调用为 0）
+        last_answers: 用户对上一轮问题的回答，用于判定「本轮是否提供了有效信息」
         on_usage: 可选 usage 回调，透传给 llm_service 供上层计费
 
     Returns:
-        {"type": "plan", "steps": [...]} 或 {"type": "clarify", "questions": [...]}
+        {"type": "plan", "steps": [...]}
+        {"type": "clarify", "questions": [...], "clarify_round": n, "remaining_rounds": n}
+        {"type": "terminated", "reason": ..., "message": ..., "missing": [...]}
     """
+    if clarify_round >= settings.MAX_CLARIFY_ROUNDS:
+        logger.info("preview 澄清已达 %d 轮上限，终止", settings.MAX_CLARIFY_ROUNDS)
+        return _terminated(
+            "clarify_limit",
+            _clarify_limit_message(),
+            _missing_labels(clarify_history, last_answers),
+        )
+
+    invalid_reason = _invalid_clarify_reason(clarify_history, last_answers)
+    if invalid_reason:
+        logger.info("preview 判定无效澄清，终止: %s", invalid_reason)
+        return _terminated(
+            "invalid_answers", invalid_reason,
+            _missing_labels(clarify_history, last_answers),
+        )
+
     file_lines = []
     for i, fn in enumerate(filenames or []):
         file_lines.append(f"{i}: {fn}")
@@ -465,7 +678,7 @@ async def preview_plan(
                     "preview 步骤 %s 缺必填参数，转澄清: %s",
                     operation, json.dumps(questions, ensure_ascii=False),
                 )
-                return {"type": "clarify", "questions": questions}
+                return _clarify_result(questions, clarify_round)
             # 为展示生成自然语言描述，前端确认弹窗不再只显示 operation 名
             steps_out.append({
                 "operation": operation,
@@ -487,6 +700,12 @@ async def preview_plan(
             raise ValueError("AI 预检未给出澄清问题")
         logger.info("preview 判定需澄清: %s", json.dumps(
             [q.get("key") for q in questions], ensure_ascii=False))
-        return {"type": "clarify", "questions": questions}
+        return _clarify_result(questions, clarify_round)
+    if decision == "give_up":
+        message = _give_up_message(args)
+        logger.info("preview 模型主动放弃澄清: %s", message)
+        return _terminated(
+            "give_up", message, _missing_labels(clarify_history, last_answers),
+        )
     logger.warning("preview_plan decision 非法: %r", decision)
     raise ValueError("AI 预检 decision 非法")

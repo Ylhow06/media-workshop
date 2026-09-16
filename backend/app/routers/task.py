@@ -164,6 +164,8 @@ async def preview_task(
     try:
         result = await preview_plan(
             spec.provider_id, req.description, filenames, req.clarify_history,
+            clarify_round=req.clarify_round,
+            last_answers=req.last_answers,
             on_usage=meter,
         )
     except ValueError as e:
