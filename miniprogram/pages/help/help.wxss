@@ -53,43 +53,60 @@
   line-height: 44rpx;
 }
 
-/* ── 支持的操作 ── */
-.op-list {
-  display: flex;
-  flex-direction: column;
+/* ── 支持的操作（分组 + 标签） ── */
+.section-hint {
+  display: block;
+  margin: -8rpx 0 16rpx;
+  font-size: 22rpx;
+  color: var(--text-secondary);
+  line-height: 1.6;
 }
 
-.op-item {
+.op-group {
   padding: 20rpx 0;
   border-bottom: 1rpx solid var(--border-light);
 }
 
-.op-item:last-child {
+.op-group:last-child {
   border-bottom: none;
 }
 
-.op-name {
-  font-weight: 600;
-  font-size: 28rpx;
-  color: var(--primary-color);
+.op-group-name {
   display: block;
-  margin-bottom: 8rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: var(--text-color);
+  margin-bottom: 12rpx;
 }
 
-.op-desc {
+.op-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+}
+
+.op-chip {
   font-size: 24rpx;
+  color: var(--primary-color);
+  background: var(--primary-light);
+  padding: 6rpx 18rpx;
+  border-radius: 24rpx;
+}
+
+.op-group-example {
+  display: block;
+  margin-top: 12rpx;
+  font-size: 22rpx;
   color: var(--text-secondary);
   line-height: 1.5;
 }
 
-.op-example {
-  display: inline-block;
+.op-group-note {
+  display: block;
   margin-top: 6rpx;
   font-size: 22rpx;
-  color: var(--primary-color);
-  background: var(--primary-light);
-  padding: 2rpx 12rpx;
-  border-radius: var(--radius-sm);
+  color: var(--warning-color, #fa8c16);
+  line-height: 1.5;
 }
 
 /* ── FAQ 手风琴 ── */

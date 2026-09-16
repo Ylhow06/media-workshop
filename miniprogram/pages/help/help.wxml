@@ -19,129 +19,18 @@
     </view>
   </view>
 
-  <!-- 支持的操作 -->
+  <!-- 支持的操作：按能力分组，避免逐条展开成长列表 -->
   <view class="section">
     <view class="section-title">支持的操作</view>
-    <view class="op-list">
-      <view class="op-item">
-        <text class="op-name">格式转换</text>
-        <text class="op-desc">在不同格式之间自由转换</text>
-        <text class="op-example">"把这个视频转成MP3"</text>
+    <!-- 格式清单只在此处维护，避免与 FAQ 重复 -->
+    <text class="section-hint">格式：视频 MP4/AVI/MOV/MKV，音频 MP3/WAV/AAC/FLAC，图片 PNG/JPG/WEBP，字幕 SRT/ASS</text>
+    <view class="op-group" wx:for="{{opGroups}}" wx:key="name">
+      <text class="op-group-name">{{item.name}}</text>
+      <view class="op-chips">
+        <text class="op-chip" wx:for="{{item.ops}}" wx:key="*this" wx:for-item="op">{{op}}</text>
       </view>
-      <view class="op-item">
-        <text class="op-name">裁剪</text>
-        <text class="op-desc">按时间段截取视频或音频</text>
-        <text class="op-example">"裁剪前30秒"、"截取10秒到60秒"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">分辨率调整</text>
-        <text class="op-desc">调整视频分辨率</text>
-        <text class="op-example">"调整为720p"、"调整为1080p"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">提取音频</text>
-        <text class="op-desc">从视频中提取音频轨道</text>
-        <text class="op-example">"提取视频中的音频"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">添加文字水印</text>
-        <text class="op-desc">在视频上叠加文字，支持指定位置和字号</text>
-        <text class="op-example">"在右下角加'我的账号'水印"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">调整播放速度</text>
-        <text class="op-desc">加快或减慢播放速度，同时调整音视频</text>
-        <text class="op-example">"把视频加速2倍"、"放慢一半"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">旋转/翻转</text>
-        <text class="op-desc">旋转画面方向或水平/垂直镜像翻转</text>
-        <text class="op-example">"旋转90度"、"水平翻转"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">调整音量</text>
-        <text class="op-desc">增大或减小音量，支持静音</text>
-        <text class="op-example">"音量调大一倍"、"静音"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">压缩视频</text>
-        <text class="op-desc">减小视频文件体积，方便分享</text>
-        <text class="op-example">"压到50MB以下"、"视频体积小一点"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">裁剪画面</text>
-        <text class="op-desc">居中裁剪到指定宽高比</text>
-        <text class="op-example">"裁成16:9"、"裁成正方形"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">倒放</text>
-        <text class="op-desc">让视频或音频倒着播放，视频支持自动分段倒放（长视频处理较慢）</text>
-        <text class="op-example">"把视频倒过来播放"、"倒放这段音频"</text>
-      </view>
-      <!-- v1.2.0 新增：多文件操作 -->
-      <view class="op-item">
-        <text class="op-name">合并视频</text>
-        <text class="op-desc">将多个视频按顺序拼接为一个（最多9个）</text>
-        <text class="op-example">"把这两个视频合并成一个"、"拼接这三个视频"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">拼接音频</text>
-        <text class="op-desc">将多个音频按顺序首尾相连</text>
-        <text class="op-example">"把这两段音频拼接起来"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">替换音轨</text>
-        <text class="op-desc">用一段音频替换视频原声，自动对齐时长</text>
-        <text class="op-example">"给视频换背景音乐"、"替换这段视频的音轨"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">图片水印</text>
-        <text class="op-desc">在视频上叠加图片（如LOGO），可调位置和大小</text>
-        <text class="op-example">"给视频加图片水印"、"在右下角放一个LOGO"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">混音</text>
-        <text class="op-desc">将多个音频混合为一路，音量自动均衡</text>
-        <text class="op-example">"把这两首歌混在一起"、"混音"</text>
-      </view>
-      <!-- v1.2.1 新增 -->
-      <view class="op-item">
-        <text class="op-name">添加配音</text>
-        <text class="op-desc">给视频加配音/背景音并与原声混音（保留原声）；视频无音轨时直接添加</text>
-        <text class="op-example">"给视频加配音并保留原声"、"加一段背景音乐"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">去除原声</text>
-        <text class="op-desc">删除视频的原生音轨，输出无声视频（画面保持原画质）</text>
-        <text class="op-example">"去掉视频原声"、"把视频声音删掉"</text>
-      </view>
-      <!-- v1.2.2 新增 -->
-      <view class="op-item">
-        <text class="op-name">视频增强</text>
-        <text class="op-desc">皮肤柔化、细节锐化、肤色提亮（不含瘦脸/大眼）</text>
-        <text class="op-example">"把视频美化一下"、"视频增强"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">音频降噪</text>
-        <text class="op-desc">去除音频（或视频音轨）中的底噪/环境噪音</text>
-        <text class="op-example">"去除录音底噪"、"给视频里的声音降噪"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">画面降噪</text>
-        <text class="op-desc">去除视频画面中的噪点</text>
-        <text class="op-example">"视频画面降噪"、"去噪点"</text>
-      </view>
-      <view class="op-item">
-        <text class="op-name">音高变换</text>
-        <text class="op-desc">变调不变速，仅改变音高（非音色）</text>
-        <text class="op-example">"音调升高一个八度"、"变调"</text>
-      </view>
-      <!-- v1.2.3 新增 -->
-      <view class="op-item">
-        <text class="op-name">字幕烧录</text>
-        <text class="op-desc">把字幕文件（.srt/.ass）合成进视频画面</text>
-        <text class="op-example">"给视频烧录字幕"、"把字幕压进视频"</text>
-      </view>
+      <text class="op-group-example">例：{{item.example}}</text>
+      <text class="op-group-note" wx:if="{{item.note}}">{{item.note}}</text>
     </view>
   </view>
 
