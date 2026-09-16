@@ -21,6 +21,7 @@ from app.schemas.task import (
     TaskListResponse,
     TaskCreateResponse,
     TaskReuseCreate,
+    TaskReusePrepareResponse,
     TaskPreviewRequest,
     TaskPreviewResponse,
 )
@@ -125,6 +126,40 @@ def _get_task_files(db: Session, task: Task) -> list[TaskFileInfo]:
     kind = detect_kind(task.input_path) if task.input_path else "video"
     return [TaskFileInfo(seq=0, original_filename=task.original_filename,
                          file_size=task.file_size, kind=kind)]
+
+
+def _load_reusable_task(
+    db: Session,
+    task_id: str,
+    user: User,
+    *,
+    require_result_file: bool = True,
+) -> Task:
+    """取出「继续处理」的旧任务（归属、成功态、结果文件）。
+
+    可继续条件由 prepare 与 reuse 共用，避免两条路径的判定漂移导致「预检通过但
+    创建被拒」。
+
+    Args:
+        require_result_file: 是否要求结果文件仍在磁盘上。prepare 需要复制结果文件，
+            故必须校验；reuse 改用预置副本、不再读结果文件，故只校验归属与成功态——
+            否则「预置成功但结果随后过期」会把本可完成的继续处理误判为过期。
+
+    Returns:
+        校验通过的旧任务。
+
+    Raises:
+        HTTPException: 404 任务不存在或不属于当前用户；400 任务非成功态或无结果文件；
+            410 结果文件已过期（仅 require_result_file=True 时）。
+    """
+    task = cast(Task | None, db.query(Task).filter_by(task_id=task_id).first())
+    if not task or task.user_id != user.id:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    if task.status != "success" or not task.result_path:
+        raise HTTPException(status_code=400, detail="仅成功且含结果文件的任务可继续处理")
+    if require_result_file and not os.path.isfile(task.result_path):
+        raise HTTPException(status_code=410, detail="结果文件已过期，请重新处理")
+    return task
 
 
 router = APIRouter(prefix="/api/tasks", tags=["任务管理"])
@@ -352,6 +387,45 @@ async def get_task(
     )
 
 
+@router.post("/{task_id}/reuse/prepare", response_model=TaskReusePrepareResponse)
+async def prepare_reuse(
+    task_id: str,
+    user: User = Depends(require_agreement),
+    db: Session = Depends(get_db),
+):
+    """把旧任务结果预置为可引用的上传文件，返回其 file_id 供预检使用。
+
+    预检只接受已存在于 UPLOAD_DIR 的 file_id，而旧结果文件此前是在 reuse 内部才复制
+    并生成 id，预检阶段拿不到它；把复制提前到预检之前，继续处理即可复用与普通提交
+    相同的 upN 语义。
+
+    Note:
+        依赖用 require_agreement 与 reuse 保持一致：若此处放行而 reuse 拒绝，预置的
+        副本会立刻变成孤儿文件。用户取消时前端用 DELETE /api/upload/{file_id} 清理。
+
+    Raises:
+        HTTPException: 503 无可用模型（预检本身要调 LLM）；其余见 _load_reusable_task。
+    """
+    # 选模型唯一入口（统一含积分闸门）：预检会用该模型，故此处先判可用性
+    if resolve_effective(user).spec is None:
+        raise HTTPException(status_code=503, detail="AI 模型服务暂不可用，请稍后再试")
+
+    task = _load_reusable_task(db, task_id, user)
+
+    result_ext = os.path.splitext(task.result_path or "")[1].lower()
+    file_id = uuid.uuid4().hex
+    # 副本名必须与 file_id 同前缀：预检与创建都按前缀在 UPLOAD_DIR 中定位文件
+    staged_path = os.path.join(settings.UPLOAD_DIR, f"{file_id}{result_ext}")
+    shutil.copy2(task.result_path, staged_path)
+
+    return TaskReusePrepareResponse(
+        file_id=file_id,
+        original_filename=os.path.basename(task.result_path or ""),
+        file_size=os.path.getsize(staged_path),
+        kind=detect_kind(staged_path),
+    )
+
+
 @router.post("/{task_id}/reuse", response_model=TaskCreateResponse, status_code=201)
 async def reuse_task(
     task_id: str,
@@ -359,34 +433,33 @@ async def reuse_task(
     user: User = Depends(require_agreement),
     db: Session = Depends(get_db),
 ):
-    """继续处理：把旧任务结果文件复制为输入，创建独立的新任务。
+    """继续处理：以预置的基础文件副本为输入，创建独立的新任务。
 
     Note:
-        模型解析与 create_task 同源（含积分闸门），否则该路径会在负积分下继续使用
-        付费模型扣费；响应同样回报本次实际生效的模型。
+        base_file_id 由 reuse/prepare 预置（预检阶段作为 up0），此处直接采用该副本而
+        不再自行复制——否则预检看到的文件与实际执行的文件会是两份不同副本，「所见即
+        所得」的确认快照失去意义。模型解析与 create_task 同源（含积分闸门），否则该
+        路径会在负积分下继续使用付费模型扣费。
+
+    Raises:
+        HTTPException: 400 base_file_id 缺失或对应文件不存在；其余见 _load_reusable_task。
     """
     # 1. 服务可用性校验（选模型唯一入口 provider_resolver）
     resolution = resolve_effective(user)
     if resolution.spec is None:
         raise HTTPException(status_code=503, detail="AI 模型服务暂不可用，请稍后再试")
 
-    # 2. 校验旧任务
-    task = cast(Task | None, db.query(Task).filter_by(task_id=task_id).first())
-    if not task:
-        raise HTTPException(status_code=404, detail="任务不存在")
-    if task.user_id != user.id:
-        raise HTTPException(status_code=404, detail="任务不存在")
-    if task.status != "success" or not task.result_path:
-        raise HTTPException(status_code=400, detail="仅成功且含结果文件的任务可继续处理")
-    if not os.path.isfile(task.result_path):
-        raise HTTPException(status_code=410, detail="结果文件已过期，请重新处理")
+    # 2. 校验旧任务（不校验结果文件：本次输入是预置副本，结果过期不影响继续处理）
+    task = _load_reusable_task(db, task_id, user, require_result_file=False)
+    display_name = os.path.basename(task.result_path or "")
 
-    # 3. 复制结果文件到 UPLOAD_DIR，生成唯一 file_id
-    result_ext = os.path.splitext(task.result_path)[1].lower()
-    base_file_id = uuid.uuid4().hex
-    base_filename = f"{base_file_id}{result_ext}"
-    base_input_path = os.path.join(settings.UPLOAD_DIR, base_filename)
-    shutil.copy2(task.result_path, base_input_path)
+    # 3. 采用预置副本（预检阶段已用它作为 up0）
+    if not req.base_file_id:
+        raise HTTPException(status_code=400, detail="base_file_id 不能为空")
+    matches = [f for f in os.listdir(settings.UPLOAD_DIR) if f.startswith(req.base_file_id)]
+    if not matches:
+        raise HTTPException(status_code=400, detail="基础文件不存在或已过期，请重新继续处理")
+    base_input_path = os.path.join(settings.UPLOAD_DIR, matches[0])
     base_size = os.path.getsize(base_input_path)
 
     # 4. 解析新增 file_ids（与 create_task 相同的存在性校验）
@@ -399,12 +472,12 @@ async def reuse_task(
             p = os.path.join(settings.UPLOAD_DIR, matches[0])
             new_inputs.append((p, matches[0], os.path.getsize(p)))
 
-    # 5. 创建新任务（结果副本为主文件，即 seq 0）
+    # 5. 创建新任务（预置副本为主文件，即 seq 0）
     new_task_id = uuid.uuid4().hex
     new_task = Task(
         user_id=user.id,
         task_id=new_task_id,
-        original_filename=os.path.basename(task.result_path),
+        original_filename=display_name,
         file_size=base_size,
         input_path=base_input_path,
         task_description=req.description,
@@ -416,9 +489,9 @@ async def reuse_task(
     db.commit()
     db.refresh(new_task)
 
-    # 6. 写入 task_files：结果副本 seq 0，新增文件从 seq 1 起
-    all_inputs = [(base_input_path, os.path.basename(task.result_path), base_size)] + new_inputs
-    all_file_ids = [base_file_id] + (req.file_ids or [])
+    # 6. 写入 task_files：预置副本 seq 0（展示名沿用结果文件名），新增文件从 seq 1 起
+    all_inputs = [(base_input_path, display_name, base_size)] + new_inputs
+    all_file_ids = [req.base_file_id] + (req.file_ids or [])
     for seq, (path, name, size) in enumerate(all_inputs):
         db.add(TaskFile(
             task_id=new_task.task_id,

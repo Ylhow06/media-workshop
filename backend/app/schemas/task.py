@@ -30,10 +30,27 @@ class TaskStatusResponse(BaseModel):
 
 
 class TaskReuseCreate(BaseModel):
-    """继续处理：复用旧任务结果文件创建新任务（v1.2.4 新增）"""
+    """继续处理：以预置的基础文件副本为输入创建新任务。
+
+    base_file_id 声明为可选而非必填：必填会让 FastAPI 直接返回 422，与接口约定的
+    「缺失 → 400」不一致，故在路由里显式判空。
+    """
     description: str
-    file_ids: list[str] | None = None   # 可选：继续处理后新增上传的文件
-    preview_plan: list[dict] | None = None   # v1.3.0：预检确认快照，语义同 TaskCreate
+    base_file_id: str | None = None     # 由 POST /{task_id}/reuse/prepare 预置并返回
+    file_ids: list[str] | None = None   # 可选：继续处理时新增上传的文件
+    preview_plan: list[dict] | None = None   # 预检确认快照，语义同 TaskCreate
+
+
+class TaskReusePrepareResponse(BaseModel):
+    """继续处理的前置准备结果：旧任务结果已复制为可引用的上传文件。
+
+    预检只认已存在于 UPLOAD_DIR 的 file_id，故把「复制结果文件」提前到预检之前，
+    使继续处理与普通提交共用同一套 upN 语义——该副本即 up0，新增上传件从 up1 起。
+    """
+    file_id: str
+    original_filename: str
+    file_size: int
+    kind: str
 
 
 class TaskDetailResponse(BaseModel):

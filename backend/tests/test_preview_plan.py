@@ -110,7 +110,7 @@ class TestCreateWithPreviewPlan:
 
 
 class TestReuseWithPreviewPlan:
-    """POST /api/tasks/{task_id}/reuse 携带 preview_plan（v1.3）"""
+    """继续处理携带 preview_plan：新任务 task.plan 提前落库"""
 
     def _create_success_task(self, db_session, client, auth_headers):
         from app.models.task import Task
@@ -144,12 +144,14 @@ class TestReuseWithPreviewPlan:
         from app.models.task import Task
 
         task_id, result_path = self._create_success_task(db_session, client, auth_headers)
+        base = client.post(f"/api/tasks/{task_id}/reuse/prepare", headers=auth_headers).json()
         plan = [{"operation": "change_speed", "params": {"speed": 2.0},
                  "sources": [{"role": "main", "ref": "up0"}]}]
         resp = client.post(
             f"/api/tasks/{task_id}/reuse",
             headers=auth_headers,
-            json={"description": "在结果上2倍速", "file_ids": None, "preview_plan": plan},
+            json={"description": "在结果上2倍速", "base_file_id": base["file_id"],
+                  "file_ids": None, "preview_plan": plan},
         )
         assert resp.status_code == 201
         new_task = db_session.query(Task).filter_by(task_id=resp.json()["task_id"]).first()
