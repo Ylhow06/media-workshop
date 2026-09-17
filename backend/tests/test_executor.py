@@ -12,6 +12,7 @@ TestSessionLocal（共享 StaticPool 内存库）。mock build/run 需真实 tou
 否则 executor 成功路径的 os.path.getsize 会因文件不存在抛异常。
 """
 
+import asyncio
 import os
 import uuid
 import pytest
@@ -336,3 +337,51 @@ class TestExecutorLoop:
         out = f"{output_dir}/{prefix}.mp4"
         _touch(out)
         return [["ffmpeg", "-y", "-i", input_paths[0], out]], out, []
+
+
+class TestTaskCancellation:
+    """【回归】arq job_timeout 到点会 cancel 协程（CancelledError 属 BaseException），
+    必须落库 failed，否则任务永远停在 processing、前端无限轮询。"""
+
+    @pytest.fixture(autouse=True)
+    def _patch_session(self, monkeypatch):
+        monkeypatch.setattr(pt, "SessionLocal", TestSessionLocal)
+
+    @pytest.mark.asyncio
+    async def test_cancel_marks_task_failed(self, db_session, monkeypatch, tmp_path):
+        upload_dir = str(tmp_path / "uploads")
+        result_dir = str(tmp_path / "results")
+        os.makedirs(upload_dir, exist_ok=True)
+        os.makedirs(result_dir, exist_ok=True)
+        upload_file = os.path.join(upload_dir, "input.mp4")
+        _touch(upload_file)
+        monkeypatch.setattr(settings, "UPLOAD_DIR", upload_dir)
+        monkeypatch.setattr(settings, "RESULT_DIR", result_dir)
+
+        task_id, _ = _create_task(db_session, upload_dir=upload_dir)
+        steps = [{"operation": "trim", "params": {"duration": "5s"},
+                  "sources": [{"role": "main", "ref": "up0"}]}]
+
+        async def mock_build(input_paths, out_dir, out_name, operation, params):
+            out = f"{out_dir}/{out_name}.mp4"
+            return [["ffmpeg", "-y", "-i", input_paths[0], out]], out, []
+
+        async def cancelled_run(cmd):
+            # 模拟 arq 到点取消：协程在 ffmpeg 执行中被 cancel
+            raise asyncio.CancelledError()
+
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
+            with patch.object(pt, "plan_operation", new=AsyncMock(return_value=steps)):
+                with patch.object(ex, "build_ffmpeg_command", side_effect=mock_build):
+                    with patch.object(ex, "run_ffmpeg", side_effect=cancelled_run):
+                        with pytest.raises(asyncio.CancelledError):
+                            await pt.process_media_task({"redis": AsyncMock()}, task_id)
+
+        db_session.expire_all()
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        assert task.status == "failed", f"取消后任务应落 failed，实际 {task.status}"
+        assert task.error_message and "超时" in task.error_message
+        assert task.completed_at is not None
+        # 输入文件与中间产物目录同样被清理
+        assert not os.path.isfile(upload_file)
+        assert not os.path.isdir(os.path.join(result_dir, task_id))

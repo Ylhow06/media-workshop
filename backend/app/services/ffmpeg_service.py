@@ -978,6 +978,17 @@ async def run_ffmpeg(cmd: list[str]) -> tuple[bool, str]:
                 "FFmpeg 处理超时（>%s 分钟）: %s", timeout_minutes, cmd_str
             )
             return False, FFMPEG_ERROR_MESSAGE
+        except asyncio.CancelledError:
+            # 上层取消（arq job_timeout / worker 停机）：必须显式结束子进程，
+            # 否则 ffmpeg 会脱管继续吃满 CPU。子进程由 asyncio 子进程监视器回收。
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            except Exception as e:
+                logger.warning("结束被取消的 FFmpeg 进程失败: %s", e)
+            logger.error("FFmpeg 执行被取消（任务超时或中断）: %s", cmd_str)
+            raise
 
         if process.returncode == 0:
             return True, ""
