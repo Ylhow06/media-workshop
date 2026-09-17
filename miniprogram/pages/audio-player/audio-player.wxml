@@ -1,0 +1,45 @@
+<!-- pages/audio-player/audio-player.wxml -->
+<view class="container">
+  <view class="player-card">
+    <view class="player-icon">🎵</view>
+    <text class="player-title">结果音频</text>
+    <text class="player-sub" wx:if="{{ext}}">格式：{{ext}}</text>
+
+    <!-- 加载失败 -->
+    <view class="player-error" wx:if="{{error}}">
+      <text class="player-error-text">{{error}}</text>
+      <button size="mini" type="primary" bindtap="retry">重试</button>
+    </view>
+
+    <block wx:else>
+      <view class="player-loading" wx:if="{{loading}}">
+        <text>正在加载音频…</text>
+      </view>
+
+      <block wx:else>
+        <slider
+          class="player-slider"
+          min="0"
+          max="{{duration > 0 ? duration : 1}}"
+          value="{{currentTime}}"
+          step="1"
+          disabled="{{!duration}}"
+          activeColor="#1677FF"
+          block-size="18"
+          backgroundColor="#E4E7ED"
+          bindchanging="onSeeking"
+          bindchange="onSeek"
+        />
+        <view class="player-time">
+          <text>{{currentText}}</text>
+          <text>{{durationText}}</text>
+        </view>
+        <view class="player-btns">
+          <button size="mini" type="primary" bindtap="togglePlay">{{paused ? '播放' : '暂停'}}</button>
+          <button size="mini" bindtap="stopPlay">停止</button>
+        </view>
+        <text class="player-hint">离开本页将自动停止播放</text>
+      </block>
+    </block>
+  </view>
+</view>

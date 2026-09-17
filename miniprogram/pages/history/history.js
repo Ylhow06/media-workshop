@@ -1,7 +1,7 @@
 // pages/history/history.js
 const app = getApp();
 const { formatSize, formatTime } = require('../../utils/format');
-const { showDownloadActions, previewResult } = require('../../utils/download');
+const { showDownloadActions, previewResult, isAudioExt, buildAudioPreviewUrl, removeCachedResult } = require('../../utils/download');
 
 Page({
   data: {
@@ -141,8 +141,15 @@ Page({
 
   previewFile(e) {
     const taskId = e.currentTarget.dataset.id;
+    const task = this.data.tasks.find(t => t.task_id === taskId);
+    if (!task) return;
+    // 音频走独立播放页（innerAudioContext 无界面，需自带播放器）
+    if (isAudioExt(task.result_ext)) {
+      wx.navigateTo({ url: buildAudioPreviewUrl(taskId, task.result_ext) });
+      return;
+    }
     wx.showLoading({ title: '下载中...' });
-    previewResult(taskId, app.globalData.token, app.globalData.baseUrl)
+    previewResult(taskId, app.globalData.token, app.globalData.baseUrl, task.result_ext)
       .then(() => wx.hideLoading())
       .catch((msg) => {
         wx.hideLoading();
@@ -184,6 +191,7 @@ Page({
       success: async (res) => {
         if (res.confirm) {
           await app.request(`/api/tasks/${taskId}`, 'DELETE');
+          removeCachedResult(taskId);   // 任务删除后同步清掉本地缓存
           this.loadTasks(true);
         }
       }

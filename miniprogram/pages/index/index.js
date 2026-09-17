@@ -1,7 +1,7 @@
 // pages/index/index.js
 const app = getApp();
 const constants = require('../../utils/constants');
-const { showDownloadActions, previewResult } = require('../../utils/download');
+const { showDownloadActions, previewResult, isAudioExt, buildAudioPreviewUrl } = require('../../utils/download');
 
 let fileSeq = 0; // 生成唯一 id，避免 wx:key 冲突
 
@@ -685,8 +685,13 @@ Page({
 
   previewFile() {
     if (!this.data.taskId) return;
+    // 音频走独立播放页（innerAudioContext 无界面，需自带播放器）
+    if (isAudioExt(this.data.resultExt)) {
+      wx.navigateTo({ url: buildAudioPreviewUrl(this.data.taskId, this.data.resultExt) });
+      return;
+    }
     wx.showLoading({ title: '下载中...' });
-    previewResult(this.data.taskId, app.globalData.token, app.globalData.baseUrl)
+    previewResult(this.data.taskId, app.globalData.token, app.globalData.baseUrl, this.data.resultExt)
       .then(() => wx.hideLoading())
       .catch((msg) => {
         wx.hideLoading();

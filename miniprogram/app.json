@@ -4,7 +4,8 @@
     "pages/history/history",
     "pages/mine/mine",
     "pages/help/help",
-    "pages/agreement/agreement"
+    "pages/agreement/agreement",
+    "pages/audio-player/audio-player"
   ],
   "window": {
     "navigationBarTitleText": "言影智剪",

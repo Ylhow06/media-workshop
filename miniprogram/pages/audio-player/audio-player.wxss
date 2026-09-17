@@ -1,0 +1,77 @@
+/* pages/audio-player/audio-player.wxss */
+.player-card {
+  margin: 40rpx 24rpx 0;
+  padding: 60rpx 40rpx 48rpx;
+  background: var(--card-bg);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.player-icon {
+  font-size: 88rpx;
+  line-height: 1;
+}
+
+.player-title {
+  margin-top: 24rpx;
+  font-size: 32rpx;
+  color: var(--text-color);
+  font-weight: 500;
+}
+
+.player-sub {
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: var(--text-secondary);
+}
+
+.player-loading {
+  margin-top: 48rpx;
+  font-size: 28rpx;
+  color: var(--text-secondary);
+}
+
+.player-error {
+  margin-top: 48rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24rpx;
+}
+
+.player-error-text {
+  font-size: 28rpx;
+  color: #E64340;
+  text-align: center;
+}
+
+.player-slider {
+  width: 100%;
+  margin: 48rpx 0 0;
+}
+
+.player-time {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  margin-top: 4rpx;
+  font-size: 24rpx;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.player-btns {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+  margin-top: 40rpx;
+}
+
+.player-hint {
+  margin-top: 32rpx;
+  font-size: 22rpx;
+  color: var(--text-muted);
+}
