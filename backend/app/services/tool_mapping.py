@@ -44,8 +44,17 @@ class ActionSpec:
 
 # transform 的 direction/axis → rotate operation 的 action 值翻译
 def _rot(params: dict) -> dict:
-    """transform rotate：params.direction(90/180/270) → rotate operation 的 action"""
+    """transform rotate：params.direction(90/180/270) → rotate operation 的 action
+
+    方向可能是数值，也可能是澄清选项/用户作答带来的数字字符串（PREVIEW_TOOL 的
+    options 为 array<string>，模型常原样透传 "270"），此处统一归一为 int 再校验，
+    避免同一语义因类型差异被判非法。
+    """
     direction = params.get("direction")
+    if isinstance(direction, str):
+        stripped = direction.strip()
+        if stripped.isdigit():
+            direction = int(stripped)
     if direction not in (90, 180, 270):
         raise ValueError(f"transform.rotate 的 direction 非法: {direction}")
     return {"action": f"rotate_{direction}"}

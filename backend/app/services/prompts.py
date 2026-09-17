@@ -375,6 +375,35 @@ TOOLS = [
 ]
 
 
+# ═══════════════════ 输出格式规范（plan 与 preview 共用） ═══════════════════
+#
+# 23 个底层操作的 output_ext 规则（见 operations.yaml）分三类：参数指定 / 跟随输入 / 固定。
+# 模型不知道这些规则时会「按用户措辞选错操作」：如用户要 ogg 音频，模型走
+# codec.extract_audio（固定 mp3）→ 产出格式与诉求不符却不报错。故在此显式声明规则，
+# 并给出「一步优先、不行才拆两步」的组合策略。
+
+OUTPUT_FORMAT_GUIDE = (
+    "输出格式规则（据此判断用户要的格式能否满足）：\n"
+    "- 由参数指定格式：codec.format 的 output_format；"
+    "combine.merge_audios/mix_audio 的 output_format\n"
+    "- 跟随输入格式：timeline.trim/speed/reverse、audio_effect.volume/pitch/denoise"
+    "（输入是视频则输出 mp4，是音频则保持原格式）\n"
+    "- 固定输出 mp4：codec.compress/resolution、transform.rotate/flip/crop、"
+    "overlay.watermark/image_watermark/subtitle、video_enhance.enhance/denoise、"
+    "combine.merge_videos、audio_track.replace/add_track/remove\n"
+    "- 固定输出 mp3：codec.extract_audio\n"
+    "用户要求的目标格式与上述不符时：\n"
+    "1) 优先一步到位。codec.format 的视频/音频都可作输入：作用于视频时会去掉画面、"
+    "只把音轨按 output_format 直出成目标格式。故「从视频提取 ogg/wav/flac/aac 音频」"
+    "应直接用 codec.format 指定 output_format，不要用 codec.extract_audio（它只能出 mp3）。\n"
+    "2) 确无一步方案时才拆两步：先执行该操作（得到其固定格式），再用 codec.format 转成"
+    "目标格式；第二步用 sources 引用第一步 stepK。"
+    "例如「旋转后存成 mov」= transform.rotate(up0) + "
+    "codec.format{output_format:mov, sources:[{ref:step0}]}。\n"
+    "3) 两步链会对已编码内容再次转码、有质量损失；能一步完成就不要拆两步。"
+)
+
+
 # ═══════════════════ 系统提示词（全模型共用） ═══════════════════
 SYSTEM_PROMPT = (
     "你是一个多媒体处理规划助手。输入是上传文件列表与用户的一段自然语言要求。"
@@ -393,7 +422,8 @@ SYSTEM_PROMPT = (
     "\n\n文件列表格式（用户消息）为每行 'i: 文件名'。"
     "\n\n工具选择要点：\n"
     "- codec.resolution 只改分辨率不关心体积；减小体积用 codec.compress\n"
-    "- codec.extract_audio 从视频提取音频；纯音频转格式/压缩用 codec.format/compress\n"
+    "- codec.extract_audio 只能提取成 mp3；要提取成 ogg/wav/flac/aac 等其他格式，"
+    "用 codec.format 指定 output_format（视频输入会自动去掉画面，只留音频）\n"
     "- timeline.reverse 会倒放画面与声音（音频文件只倒声音），长视频自动分段\n"
     "- combine.merge_videos 需多个视频，顺序=sources 顺序；combine.merge_audios/"
     "mix_audio 仅接受纯音频文件\n"
@@ -403,6 +433,7 @@ SYSTEM_PROMPT = (
     "- overlay.watermark 是叠加文字，不是贴图\n"
     "- 多步任务（如先合并再压缩、先变速再加字幕）请按顺序返回多个 tool_call；"
     "后一步若要处理前一步结果，用 sources 引用对应 stepK，前一步结果会自动作为后续可引用产物"
+    "\n\n" + OUTPUT_FORMAT_GUIDE
 )
 
 

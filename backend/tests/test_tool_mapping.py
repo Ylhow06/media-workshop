@@ -55,6 +55,17 @@ class TestResolveSingleFile:
         assert operation == "rotate"
         assert params == {"action": "rotate_90"}
 
+    def test_transform_rotate_string_direction(self):
+        """澄清选项/用户作答为字符串时 direction("270") 也应被接受（回归）"""
+        operation, params, _ = resolve("transform", "rotate", {"direction": "270"})
+        assert operation == "rotate"
+        assert params == {"action": "rotate_270"}
+
+    def test_transform_rotate_illegal_direction(self):
+        """非 90/180/270 的方向仍应报错"""
+        with pytest.raises(ValueError, match="direction 非法"):
+            resolve("transform", "rotate", {"direction": "45"})
+
     def test_transform_flip_h(self):
         operation, params, _ = resolve("transform", "flip", {"axis": "h"})
         assert operation == "rotate"

@@ -22,7 +22,12 @@ from app.services.operation_labels import (
     param_input_meta,
     param_label,
 )
-from app.services.prompts import SYSTEM_PROMPT, TOOLS, UNSUPPORTED_MESSAGE
+from app.services.prompts import (
+    OUTPUT_FORMAT_GUIDE,
+    SYSTEM_PROMPT,
+    TOOLS,
+    UNSUPPORTED_MESSAGE,
+)
 from app.services.tool_mapping import resolve as resolve_tool
 
 logger = logging.getLogger(__name__)
@@ -283,7 +288,8 @@ _PREVIEW_SYSTEM = (
     "- 双输入步骤（overlay.image_watermark、overlay.subtitle、audio_track 的 replace/add_track）"
     "必须在步骤顶层 sources 给恰好 2 个有序引用：**首位是视频、次位是图片/字幕/音频**；"
     "角色由位置决定，不要写进 params。\n"
-    "\n参数键规范：\n" + _PREVIEW_PARAM_GUIDE
+    "\n参数键规范：\n" + _PREVIEW_PARAM_GUIDE +
+    "\n\n" + OUTPUT_FORMAT_GUIDE
 )
 
 # 预检专用工具（结构化：一次 tool_call 表达 plan 或 clarify）

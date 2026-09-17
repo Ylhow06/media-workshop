@@ -255,3 +255,43 @@ async def test_speed_wrong_key_without_history_still_clarify():
         result = await preview_plan("agnes", "把第一个视频开2倍速")
     assert result["type"] == "clarify"
     assert result["questions"][0]["key"] == "required_change_speed_speed"
+
+
+# ─── 输出格式引导（固定格式操作 + 用户要其他格式 → 一步优先/拆两步） ───
+
+
+def test_output_format_guide_in_both_prompts():
+    """plan 与 preview 的系统提示都必须带上输出格式规则：
+    preview 决定落库的 steps（实际执行路径），漏掉会让模型把「提取 ogg 音频」
+    规划成 codec.extract_audio（固定 mp3）而静默产出错误格式。"""
+    from app.services.planner import _PREVIEW_SYSTEM
+    from app.services.prompts import OUTPUT_FORMAT_GUIDE, SYSTEM_PROMPT
+
+    for prompt in (SYSTEM_PROMPT, _PREVIEW_SYSTEM):
+        assert OUTPUT_FORMAT_GUIDE in prompt
+        # 关键事实：extract_audio 固定 mp3、codec.format 可替代、固定格式才拆两步
+        assert "固定输出 mp3" in prompt
+        assert "codec.extract_audio" in prompt
+        assert "stepK" in prompt
+
+
+@pytest.mark.asyncio
+async def test_preview_system_prompt_carries_output_format_guide():
+    """preview 实际发给 LLM 的 system message 中带输出格式规则"""
+    from app.services.planner import preview_plan
+    mock_cc = AsyncMock(return_value=_mock_result(_tool_call("preview_response", {
+        "decision": "plan",
+        "steps": [
+            {"tool": "codec", "action": "format",
+             "params": {"output_format": "ogg"}, "sources": ["up0"]},
+        ],
+    })))
+    with patch("app.services.planner.chat_completions", mock_cc) as mc:
+        result = await preview_plan("agnes", "把这个视频的音频提取成 ogg", ["a.mp4"])
+    system_content = mc.call_args.args[1][0]["content"]
+    assert "codec.format" in system_content
+    assert "只能出 mp3" in system_content
+    # 一步方案：codec.format 直出 ogg，不应拆两步
+    assert result["type"] == "plan"
+    assert [s["operation"] for s in result["steps"]] == ["convert_format"]
+    assert result["steps"][0]["params"] == {"output_format": "ogg"}
