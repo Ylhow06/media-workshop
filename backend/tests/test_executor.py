@@ -13,6 +13,7 @@ TestSessionLocal（共享 StaticPool 内存库）。mock build/run 需真实 tou
 """
 
 import asyncio
+import json
 import os
 import uuid
 import pytest
@@ -385,3 +386,48 @@ class TestTaskCancellation:
         # 输入文件与中间产物目录同样被清理
         assert not os.path.isfile(upload_file)
         assert not os.path.isdir(os.path.join(result_dir, task_id))
+
+
+class TestInvalidSnapshotParams:
+    """客户端直传的确认快照可能夹带越界/注入参数。
+
+    快照校验（validate_steps）只查结构、操作名与必填键，参数取值由契约在 build 期把关：
+    非法值必须让本步失败，且**不得**产出任何 ffmpeg 命令。
+    """
+
+    @pytest.fixture(autouse=True)
+    def _patch_session(self, monkeypatch):
+        monkeypatch.setattr(pt, "SessionLocal", TestSessionLocal)
+
+    @pytest.mark.asyncio
+    async def test_expression_resolution_rejected_before_ffmpeg(self, db_session, monkeypatch, tmp_path):
+        upload_dir = str(tmp_path / "uploads")
+        result_dir = str(tmp_path / "results")
+        os.makedirs(upload_dir, exist_ok=True)
+        os.makedirs(result_dir, exist_ok=True)
+        _touch(os.path.join(upload_dir, "input.mp4"))
+        monkeypatch.setattr(settings, "UPLOAD_DIR", upload_dir)
+        monkeypatch.setattr(settings, "RESULT_DIR", result_dir)
+
+        task_id, _ = _create_task(db_session, upload_dir=upload_dir)
+        task = db_session.query(Task).filter_by(task_id=task_id).first()
+        # 「64*64」会被 ffmpeg 当表达式求值成 4096（并可借逗号注入滤镜链）
+        task.plan = json.dumps({"steps": [{
+            "operation": "adjust_resolution",
+            "params": {"target_resolution": "64*64"},
+            "sources": [{"role": "main", "ref": "up0"}],
+        }]}, ensure_ascii=False)
+        db_session.commit()
+
+        with patch.object(pt, "resolve_for_call", return_value=_PLAN_SPEC):
+            with patch.object(ex, "run_ffmpeg", new=AsyncMock(return_value=(True, ""))) as run_ffmpeg:
+                with patch.object(ex, "replan_operation", new=AsyncMock(return_value=None)) as replan:
+                    await pt.process_media_task({"redis": AsyncMock()}, task_id)
+
+        assert run_ffmpeg.call_count == 0, "非法参数不得进入 ffmpeg 执行"
+        # 失败原因（透传给 replan 的 error）要能指明是哪个参数、值是什么
+        err = replan.call_args.args[6]
+        assert "目标分辨率" in err and "64*64" in err
+
+        db_session.expire_all()
+        assert db_session.query(Task).filter_by(task_id=task_id).first().status == "failed"

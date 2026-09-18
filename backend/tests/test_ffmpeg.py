@@ -1,11 +1,11 @@
 """测试 FFmpeg 命令拼装、路径白名单校验、多文件 builder、YAML 参数化。
 
-v1.2.0 主要变更：
-- build_ffmpeg_command 签名改为 (input_paths, ...) → (cmd, output_path, temp_files)
+关注点：
+- build_ffmpeg_command 返回 (commands, output_path, temp_files)，commands 为命令序列
 - 所有 builder 签名统一为 (input_paths, output_path, params)
 - 输出扩展名/编码器/CRF/水印默认值从 operations.yaml 读取
-- 新增 5 个多文件 builder 测试
-- fixture 改用项目本地 backend/data/test_media/ 绕过 Windows temp 权限
+- 参数契约边界：分辨率白名单与「只降不升」、倍速拆段、字号/目标大小、宽高比
+- fixture 使用项目本地 backend/data/test_media/ 绕过 Windows temp 权限
 """
 
 import os
@@ -20,7 +20,7 @@ from app.services.ffmpeg_service import (
 )
 
 
-# v1.3/阶段4：build_ffmpeg_command 升级为返回命令序列 (commands, output_path, temp_files)。
+# build_ffmpeg_command 返回命令序列 (commands, output_path, temp_files)。
 # 既有测试按"单命令"解构断言 cmd，这里用返回 commands[0] 的兼容 wrapper 保持它们不变；
 # 需验证多命令（分段倒放）的专项测试直接调 _fs.build_ffmpeg_command。
 async def build_ffmpeg_command(*args, **kwargs):
@@ -100,13 +100,67 @@ class TestBuildFFmpegCommand:
     @pytest.mark.asyncio
     async def test_adjust_resolution_720p(self, ffmpeg_dirs):
         upload_dir, result_dir, test_input = ffmpeg_dirs
-        cmd, out, temp_files = await build_ffmpeg_command(
-            [test_input], result_dir, TASK_ID,
-            "adjust_resolution", {"target_resolution": "720p"},
-        )
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"width": 1920, "height": 1080}
+            cmd, out, temp_files = await build_ffmpeg_command(
+                [test_input], result_dir, TASK_ID,
+                "adjust_resolution", {"target_resolution": "720p"},
+            )
         vf_idx = cmd.index("-vf")
-        assert "scale=-2:720" in cmd[vf_idx + 1]
+        assert cmd[vf_idx + 1] == "scale=-2:720"
         assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    async def test_adjust_resolution_never_upscales(self, ffmpeg_dirs):
+        """目标高于源高度 → 按源高度输出：放大只会更糊更慢，还放大重编码开销"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"width": 640, "height": 480}
+            cmd, _, _ = await build_ffmpeg_command(
+                [test_input], result_dir, TASK_ID,
+                "adjust_resolution", {"target_resolution": "1080p"},
+            )
+        assert cmd[cmd.index("-vf") + 1] == "scale=-2:480"
+
+    @pytest.mark.asyncio
+    async def test_adjust_resolution_4k_maps_to_2160(self, ffmpeg_dirs):
+        """澄清表单的 4k 选项必须可解析（映射到白名单里的 2160）"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"width": 3840, "height": 2160}
+            cmd, _, _ = await build_ffmpeg_command(
+                [test_input], result_dir, TASK_ID,
+                "adjust_resolution", {"target_resolution": "4k"},
+            )
+        assert cmd[cmd.index("-vf") + 1] == "scale=-2:2160"
+
+    @pytest.mark.asyncio
+    async def test_adjust_resolution_odd_source_height_even_aligned(self, ffmpeg_dirs):
+        """源高度为奇数时向下对齐偶数，避免 x264 因奇数高度失败"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with patch("app.services.ffmpeg_service.ffprobe", new_callable=AsyncMock) as mock_probe:
+            mock_probe.return_value = {"width": 1920, "height": 481}
+            cmd, _, _ = await build_ffmpeg_command(
+                [test_input], result_dir, TASK_ID,
+                "adjust_resolution", {"target_resolution": "1080p"},
+            )
+        assert cmd[cmd.index("-vf") + 1] == "scale=-2:480"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [
+        "64*64",                  # ffmpeg 会把表达式求值成 4096
+        "pow(2,20)",
+        "720,eq=brightness=-1",   # 逗号可注入滤镜链
+        "4096",
+    ])
+    async def test_adjust_resolution_rejects_expression(self, ffmpeg_dirs, bad):
+        """非白名单取值一律判非法，且不产出任何 ffmpeg 命令"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with pytest.raises(ValueError):
+            await build_ffmpeg_command(
+                [test_input], result_dir, TASK_ID,
+                "adjust_resolution", {"target_resolution": bad},
+            )
 
     @pytest.mark.asyncio
     async def test_extract_audio(self, ffmpeg_dirs):
@@ -144,6 +198,39 @@ class TestNewBuilders:
         cmd_str = " ".join(cmd)
         assert ("setpts" in cmd_str) or ("atempo" in cmd_str)
         assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("speed,expected", [
+        (0.25, "atempo=0.5,atempo=0.5"),   # 单段下限 0.5，拆两段
+        (4.0, "atempo=2,atempo=2"),        # 单段上限 2.0，拆两段
+        (1.5, "atempo=1.5"),
+    ])
+    async def test_change_speed_atempo_chain(self, ffmpeg_dirs, speed, expected):
+        """倍速拆段：单段 atempo 只接受 0.5~2.0，超界必须拆段才能在已知版本上执行"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        cmd, _, _ = await build_ffmpeg_command(
+            [test_input], result_dir, TASK_ID, "change_speed", {"speed": speed},
+        )
+        assert expected in " ".join(cmd)
+
+    @pytest.mark.asyncio
+    async def test_change_speed_rejects_zero(self, ffmpeg_dirs):
+        """speed=0 会让 setpts 除零，契约层必须先拦下"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with pytest.raises(ValueError):
+            await build_ffmpeg_command(
+                [test_input], result_dir, TASK_ID, "change_speed", {"speed": 0},
+            )
+
+    @pytest.mark.asyncio
+    async def test_watermark_rejects_huge_font_size(self, ffmpeg_dirs):
+        """字号×文字长度决定 PIL 位图尺寸，超大字号必须在渲染前拦下"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with pytest.raises(ValueError):
+            await build_ffmpeg_command(
+                [test_input], result_dir, TASK_ID,
+                "add_watermark", {"text": "LOGO", "font_size": 99999},
+            )
 
     @pytest.mark.asyncio
     async def test_rotate(self, ffmpeg_dirs):
@@ -191,6 +278,16 @@ class TestNewBuilders:
         assert "crop=" in str(cmd)
         assert "libx264" in cmd
         assert out.endswith(".mp4")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", ["1:0", "0:1", "1:100", "16"])
+    async def test_crop_rejects_bad_ratio(self, ffmpeg_dirs, bad):
+        """h=0 会让比例计算除零，极端比例会裁出 0 尺寸：契约层先拦下"""
+        upload_dir, result_dir, test_input = ffmpeg_dirs
+        with pytest.raises(ValueError):
+            await build_ffmpeg_command(
+                [test_input], result_dir, TASK_ID, "crop", {"aspect_ratio": bad},
+            )
 
 
 # ═══════════════════════ v1.1.1 倒放测试 ════════════════════════════════

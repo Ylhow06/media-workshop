@@ -43,7 +43,7 @@ class TestLoadSuccess:
 
     def test_operations_count_matches_spec(self):
         from app.services.operation_config import ops_config
-        assert len(ops_config.operations) == 23   # 11 单文件 + 5 多文件 + 2 v1.2.1 + 4 v1.2.2 + 1 v1.2.3
+        assert len(ops_config.operations) == 23   # 单文件 11 + 多文件 5 + 音轨 2 + 效果 4 + 字幕 1
 
     def test_globals_fields(self):
         from app.services.operation_config import ops_config
@@ -68,6 +68,27 @@ class TestLoadSuccess:
         assert g.denoise_video.filter.startswith("hqdn3d")
         assert "{blur_radius}" in g.filters.enhance
         assert "{sr}" in g.filters.pitch_shift
+
+    def test_resolution_whitelist_loaded(self):
+        from app.services.operation_config import ops_config
+        res = ops_config.globals.resolution
+        assert res.allowed["4k"] == 2160
+        assert res.allowed["720p"] == 720
+        assert res.max_height == 2160
+        assert res.allow_upscale is False
+
+    def test_param_bounds_loaded(self):
+        from app.services.operation_config import ops_config
+        ops = ops_config.operations
+        assert ops["adjust_resolution"].needs_ffprobe is True     # 只降不升需要源高度
+        speed = ops["change_speed"].params.fields["speed"]
+        assert (speed.min_value, speed.max_value) == (0.25, 4.0)
+        assert ops["adjust_volume"].params.fields["volume"].max_value == 5.0
+        assert ops["pitch_shift"].params.fields["semitones"].min_value == -12
+        assert ops["add_watermark"].params.fields["text"].max_length == 200
+        assert ops["add_watermark"].params.fields["font_size"].max_value == 200
+        assert ops["compress"].params.fields["target_size_mb"].max_value == 200
+        assert ops["crop"].params.fields["aspect_ratio"].ratio_range == [0.1, 10]
 
     def test_format_codecs_populated(self):
         from app.services.operation_config import ops_config
@@ -138,6 +159,18 @@ class TestValidationError:
         ("operations.convert_format.output_ext.rule", "bogus"),  # Literal 非法
         ("operations.merge_videos.output_ext", {"rule": "fixed"}),  # 缺 value
         ("operations.merge_audios.output_ext", {"rule": "param"}),  # 缺 param
+        # 参数边界声明
+        ("globals.resolution.allowed", {"8k": 4320}),      # 超出 max_height
+        ("globals.resolution.max_height", 0),              # 必须 >= 1
+        ("globals.resolution.allowed", {}),                # 白名单不能为空
+        ("operations.change_speed.params.schema.speed",     # min > max
+         {"type": "number", "min": 4.0, "max": 0.25}),
+        ("operations.change_speed.params.schema.speed",     # min/max 只适用于数值型
+         {"type": "string", "min": 1, "max": 2}),
+        ("operations.add_watermark.params.schema.text",     # 长度上限须 >= 1
+         {"type": "string", "max_length": 0}),
+        ("operations.crop.params.schema.aspect_ratio",      # 比例区间须 0 < min <= max
+         {"type": "string", "ratio_range": [1, 0]}),
     ])
     def test_invalid_field_raises(self, field_path, invalid_value, valid_yaml_content):
         """给合法 YAML 注入一个非法值 → load 抛 RuntimeError"""
@@ -236,7 +269,7 @@ class TestIntegration:
         assert "{n}" in ops_config.globals.filters.concat_video
 
 
-# ── 必填参数元数据（v1.3.0） ─────────────────────────────────────────
+# ── 必填参数元数据 ───────────────────────────────────────────────────
 
 
 class TestRequiredParamsMetadata:

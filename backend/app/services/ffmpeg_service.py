@@ -242,8 +242,21 @@ async def _build_trim(input_paths: list[str], output_path: str, params: dict) ->
     return cmd
 
 
-def _build_adjust_resolution(input_paths: list[str], output_path: str, params: dict) -> list[str]:
-    height = params.get("target_resolution", "720p").replace("p", "")
+async def _build_adjust_resolution(input_paths: list[str], output_path: str, params: dict) -> list[str]:
+    """调整分辨率：目标高度取自白名单，默认不放大。
+
+    ffmpeg 的 scale 宽高按表达式求值，参数直拼会让「64*64」变成 4096、并可借逗号
+    往 -vf 注入滤镜链，故高度必须是白名单解析出的整数；allow_upscale=false 时目标
+    高于源高度则按源高度输出（放大只会更糊更慢，还放大重编码开销）。
+    """
+    target = param_spec.resolve_target_height(params.get("target_resolution", "720p"))
+    height = target
+    if not ops_config.globals.resolution.allow_upscale:
+        info = await ffprobe(input_paths[0])
+        src_h = int(info.get("height") or 0)
+        if src_h:
+            # 源高度可能是奇数，向下对齐到偶数（x264 要求宽高为偶数）
+            height = max(2, _even(min(target, src_h)))
     return ["ffmpeg", "-y", "-i", input_paths[0],
             "-vf", f"scale=-2:{height}",
             "-c:v", "libx264", "-c:a", "aac", output_path]
@@ -281,7 +294,7 @@ def _render_watermark_image(
 
 def _build_add_watermark(input_paths: list[str], output_path: str, params: dict) -> tuple[list[str], list[str]]:
     """文字水印：PIL 渲染 PNG + ffmpeg overlay 叠加。返回 (cmd, [wm_png_path])。"""
-    text = params.get("text")
+    text = param_spec.get_value("add_watermark", params, "text")
     if not isinstance(text, str) or not text.strip():
         # 缺 text 属规划类错误 → 转 ValueError
         raise ValueError("文字水印缺少文字内容（text），请补充要添加的文字")
@@ -290,7 +303,10 @@ def _build_add_watermark(input_paths: list[str], output_path: str, params: dict)
     position = param_spec.get_value(
         "add_watermark", params, "position", default="bottom_right"
     )
-    font_size = params.get("font_size", ops_config.globals.watermark.default_font_size)
+    font_size = param_spec.get_value(
+        "add_watermark", params, "font_size",
+        default=ops_config.globals.watermark.default_font_size,
+    )
 
     has_cjk = any('\u4e00' <= c <= '\u9fff' for c in text)
     font_path = settings.WATERMARK_FONT_PATH_CJK if has_cjk else settings.WATERMARK_FONT_PATH
@@ -310,21 +326,41 @@ def _build_add_watermark(input_paths: list[str], output_path: str, params: dict)
     )
 
 
+def _atempo_chain(speed: float) -> str:
+    """倍速 → atempo 滤镜链。
+
+    atempo 单段只接受 0.5~2.0（旧版 ffmpeg），而契约区间是 0.25~4.0，故超界倍速拆成
+    两段相乘（如 0.25 → 0.5×0.5、4.0 → 2×2），避免直接透传在已知版本上执行失败。
+    """
+    factors: list[float] = []
+    rest = speed
+    while rest < 0.5:
+        factors.append(0.5)
+        rest /= 0.5
+    while rest > 2.0:
+        factors.append(2.0)
+        rest /= 2.0
+    factors.append(round(rest, 6))
+    return ",".join(f"atempo={f:g}" for f in factors)
+
+
 def _build_change_speed(input_paths: list[str], output_path: str, params: dict) -> list[str]:
-    speed = float(params["speed"])
+    """变速：画面 setpts 与声音 atempo 同步调整，保证音画同步。"""
+    speed = param_spec.get_value("change_speed", params, "speed")
     video_pts = 1.0 / speed
+    atempo = _atempo_chain(speed)
     inp = input_paths[0]
     if _is_video_file(inp):
         return [
             "ffmpeg", "-y", "-i", inp,
             "-filter_complex",
-            f"[0:v]setpts={video_pts}*PTS[v];[0:a]atempo={speed}[a]",
+            f"[0:v]setpts={video_pts}*PTS[v];[0:a]{atempo}[a]",
             "-map", "[v]", "-map", "[a]",
             output_path
         ]
     else:
         return ["ffmpeg", "-y", "-i", inp,
-                "-filter:a", f"atempo={speed}", output_path]
+                "-filter:a", atempo, output_path]
 
 
 def _build_rotate(input_paths: list[str], output_path: str, params: dict) -> list[str]:
@@ -341,15 +377,16 @@ def _build_rotate(input_paths: list[str], output_path: str, params: dict) -> lis
 
 
 def _build_adjust_volume(input_paths: list[str], output_path: str, params: dict) -> list[str]:
-    volume = float(params["volume"])
+    volume = param_spec.get_value("adjust_volume", params, "volume")
     return ["ffmpeg", "-y", "-i", input_paths[0],
             "-af", f"volume={volume}", "-c:v", "copy", output_path]
 
 
 async def _build_compress(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     """异步 builder：需要 ffprobe 获取时长计算码率。"""
-    quality = params.get("quality")
-    target_mb = params.get("target_size_mb")
+    quality = param_spec.get_value("compress", params, "quality", default=None)
+    # 目标大小上界由契约限制：码率随目标值增长，不设界会写爆磁盘
+    target_mb = param_spec.get_value("compress", params, "target_size_mb", default=None)
     cmd = ["ffmpeg", "-y", "-i", input_paths[0]]
 
     if target_mb:
@@ -371,8 +408,8 @@ async def _build_compress(input_paths: list[str], output_path: str, params: dict
 
 async def _build_crop(input_paths: list[str], output_path: str, params: dict) -> list[str]:
     """异步 builder：需要 ffprobe 获取原视频尺寸。"""
-    w_ratio, h_ratio = params["aspect_ratio"].split(":")
-    target_ratio = float(w_ratio) / float(h_ratio)
+    w_ratio, h_ratio = param_spec.resolve_aspect_ratio(params.get("aspect_ratio"))
+    target_ratio = w_ratio / h_ratio
 
     info = await ffprobe(input_paths[0])
     orig_w = info.get("width", 1920)
@@ -795,9 +832,7 @@ async def _build_pitch_shift(input_paths: list[str], output_path: str, params: d
     ratio = 2^(s/12)（升为正）；atempo 补偿 tempo = 2^(-s/12)，保证时长不变。
     ±12 半音（ratio∈[0.5,2]）对应单段 atempo 的 0.5~2.0 上限。
     """
-    semitones = int(params["semitones"])
-    if not -12 <= semitones <= 12:
-        raise ValueError("semitones 必须在 -12 ~ +12 之间")
+    semitones = param_spec.get_value("pitch_shift", params, "semitones")
 
     info = await ffprobe(input_paths[0])
     sr = info.get("sample_rate") or 44100
@@ -826,7 +861,7 @@ async def _build_burn_subtitle(
     if detect_kind(subtitle_path) != "subtitle":
         raise ValueError(f"burn_subtitle 第二输入非字幕文件: {subtitle_path}")
 
-    font_size = int(params.get("font_size", 24))
+    font_size = param_spec.get_value("burn_subtitle", params, "font_size", default=24)
     # 路径安全处理：
     # - Windows 反斜杠 → 正斜杠：ffmpeg 滤镜中 `\` 是转义符，会吞掉路径分隔符（Linux 本就用 /）
     # - 转义单引号后放入 '...' 引用（盘符冒号 C: 由引号保护，无需转义）

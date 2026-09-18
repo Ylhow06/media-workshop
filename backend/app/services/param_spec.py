@@ -4,15 +4,22 @@
 - `normalize(operation, params)`：规划期白名单过滤后调用，对已声明 schema 的操作生效
   - 丢弃自造键（记录 warning）
   - enum 值归一化：小写化 + `-`/空格 → `_` + 中文别名（aliases）
+  - 数值按 min/max、字符串按 max_length / ratio_range 校验（越界判非法，不夹取）
   - 可选参数缺省填充（schema 声明 default 时）
-  - 值无法识别 → 抛 `InvalidParamError`
-- `get_value` / `require`：builder 消费统一入口，非法值直接抛错
+  - 值无法识别或越界 → 抛 `InvalidParamError`
+- `get_value`：builder 消费统一入口（缺省返回默认，已给但非法则抛错）
+- `resolve_target_height` / `resolve_aspect_ratio`：白名单与结构化取参，
+  避免把模型/用户给的原始字符串直接拼进 ffmpeg 滤镜表达式
 
-启动 fail-fast：声明了 `position` enum 的操作，其 values 必须与
-`globals.filters.overlay_positions` 键一致。
+越界不夹取：夹取会产出「成功但非用户意图」的结果，与参数非法一律明确的取向一致。
+
+启动 fail-fast：
+- 声明了 `position` enum 的操作，其 values 必须与 `globals.filters.overlay_positions` 键一致。
+- 澄清表单候选项必须是后端可解析值（防选项与实现漂移）。
 """
 
 import logging
+import math
 
 from app.services.operation_config import ops_config
 
@@ -52,6 +59,115 @@ def _resolve_enum(p, raw) -> str | None:
     return None
 
 
+def _label(key: str, p) -> str:
+    """参数中文名（报错文案用）；未声明 label 时回退键名。"""
+    return getattr(p, "label", None) or key
+
+
+def _range_text(lo: float | None, hi: float | None) -> str:
+    if lo is not None and hi is not None:
+        return f"{lo:g} ~ {hi:g}"
+    if lo is not None:
+        return f">= {lo:g}"
+    return f"<= {hi:g}"
+
+
+def _invalid_number(operation: str, key: str, p, value, reason: str) -> InvalidParamError:
+    return InvalidParamError(
+        f"{operation} 参数 {_label(key, p)} 非法: {value!r}（{reason}）"
+    )
+
+
+def _check_number(operation: str, key: str, p, value):
+    """数值参数：转 int/float 并校验边界。
+
+    越界与无法解析都判非法：夹取或忽略会让「倍速 100」这类请求静默跑成别的结果。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise _invalid_number(operation, key, p, value, "应为数值")
+    try:
+        num = float(str(value).strip())
+    except ValueError:
+        raise _invalid_number(operation, key, p, value, "应为数值") from None
+    if math.isnan(num) or math.isinf(num):
+        raise _invalid_number(operation, key, p, value, "应为有限数值")
+    if p.type == "integer":
+        if num != int(num):
+            raise _invalid_number(operation, key, p, value, "应为整数")
+        num = int(num)
+    lo, hi = p.min_value, p.max_value
+    if (lo is not None and num < lo) or (hi is not None and num > hi):
+        raise InvalidParamError(
+            f"{operation} 参数 {_label(key, p)} 超出允许范围（{_range_text(lo, hi)}），"
+            f"当前: {num:g}"
+        )
+    return num
+
+
+def _parse_ratio(operation: str, key: str, p, raw) -> tuple[int, int]:
+    """解析「宽:高」并校验比例区间（宽高须为正整数，排除 h=0 的除零与 0 尺寸裁切）。"""
+    if not isinstance(raw, str) or raw.count(":") != 1:
+        raise InvalidParamError(
+            f"{operation} 参数 {_label(key, p)} 非法: {raw!r}（应为「宽:高」，如 16:9）"
+        )
+    w_text, h_text = raw.split(":")
+    try:
+        w, h = int(w_text.strip()), int(h_text.strip())
+    except ValueError:
+        raise _invalid_number(operation, key, p, raw, "宽高须为正整数") from None
+    if w <= 0 or h <= 0:
+        raise _invalid_number(operation, key, p, raw, "宽高须为正整数")
+    lo, hi = (getattr(p, "ratio_range", None) or [0, float("inf")])[:2]
+    ratio = w / h
+    if not lo <= ratio <= hi:
+        raise InvalidParamError(
+            f"{operation} 参数 {_label(key, p)} 比例 {ratio:g} 超出允许范围"
+            f"（{lo:g} ~ {hi:g}），当前: {raw}"
+        )
+    return w, h
+
+
+def _check_value(operation: str, key: str, p, value):
+    """非 enum 参数的统一校验：按契约类型转换/校验后返回可用值。"""
+    if p.type in ("number", "integer"):
+        return _check_number(operation, key, p, value)
+    if p.type == "string":
+        if p.max_length is not None and isinstance(value, str) and len(value) > p.max_length:
+            raise InvalidParamError(
+                f"{operation} 参数 {_label(key, p)} 长度超出上限（{p.max_length} 字符），"
+                f"当前: {len(value)} 字符"
+            )
+        if p.ratio_range is not None:
+            _parse_ratio(operation, key, p, value)
+    return value
+
+
+def resolve_target_height(raw) -> int:
+    """目标分辨率 → 高度像素（白名单），非法值抛 InvalidParamError。
+
+    ffmpeg 的 scale 宽高按表达式求值：直接透传「64*64」会被算成 4096，值里的逗号
+    还能往 -vf 注入滤镜链，故只接受白名单取值（大小写与首尾空白归一）。
+    """
+    spec = ops_config.globals.resolution
+    text = raw
+    if isinstance(raw, bool):
+        text = None
+    elif isinstance(raw, (int, float)) and float(raw).is_integer():
+        text = str(int(raw))
+    height = spec.allowed.get(text.strip().lower()) if isinstance(text, str) else None
+    if height is None:
+        raise InvalidParamError(
+            f"adjust_resolution 参数 目标分辨率 非法: {raw!r}"
+            f"（可选值: {sorted(spec.allowed)}）"
+        )
+    return height
+
+
+def resolve_aspect_ratio(raw) -> tuple[int, int]:
+    """crop 的「宽:高」→ (宽, 高) 整数元组，非法值抛 InvalidParamError。"""
+    return _parse_ratio("crop", "aspect_ratio", _schema("crop").get("aspect_ratio"), raw)
+
+
 def normalize(operation: str, params: dict) -> dict:
     """归一化 operation params（仅对已声明 schema 的操作生效）。
 
@@ -80,7 +196,7 @@ def normalize(operation: str, params: dict) -> dict:
                 )
             out[key] = norm
         else:
-            out[key] = value
+            out[key] = _check_value(operation, key, p, value)
 
     # 可选参数缺省：schema 声明 default 且未提供时填充（必填缺失仍交给 required 判定）
     for key, p in schema.items():
@@ -101,7 +217,9 @@ def get_value(operation: str, params: dict, key: str, default=None):
             return p.default
         return default
     value = params[key]
-    if p is not None and p.type == "enum":
+    if p is None:
+        return value
+    if p.type == "enum":
         norm = _resolve_enum(p, value)
         if norm is None:
             raise InvalidParamError(
@@ -109,7 +227,7 @@ def get_value(operation: str, params: dict, key: str, default=None):
                 f"（可选值: {p.values}）"
             )
         return norm
-    return value
+    return _check_value(operation, key, p, value)
 
 
 # ═══════════════════════ 启动期 fail-fast 交叉校验 ═══════════════════════
@@ -128,12 +246,24 @@ for _op_name, _op_spec in ops_config.operations.items():
                 )
 
 
+def _resolvable_values(key: str) -> set[str] | None:
+    """参数键 → 后端可解析值集合；无闭域取值（自由文本/数值）返回 None。"""
+    if key == "target_resolution":
+        return set(ops_config.globals.resolution.allowed)
+    for op_spec in ops_config.operations.values():
+        p = (op_spec.params.fields or {}).get(key)
+        if p is not None and p.type == "enum":
+            return set(p.values)
+    return None
+
+
 def validate_param_contract() -> None:
     """启动期交叉校验。
 
     由 `tool_mapping` 模块加载完成后调用。
     - #1：tool_mapping 白名单键 ⊆ operations.yaml params.schema 键
     - #2：prompts.TOOLS 中与 schema 同键的 enum == operations.yaml values
+    - #3：澄清表单候选项 ⊆ 后端可解析值（防选项与实现漂移，如白名单外的分辨率）
     """
     from app.services import prompts, tool_mapping  # 延迟 import 防环
 
@@ -182,3 +312,18 @@ def validate_param_contract() -> None:
                         f"operations.yaml {operation}.{prop}.values {ps.values} "
                         f"不一致（启动中止）"
                     )
+
+    # #3：澄清表单候选项必须是后端可解析值——选项漂移会让用户「选了必失败」
+    from app.services import operation_labels  # 延迟 import 防环
+
+    for key, meta in operation_labels._PARAM_INPUT.items():
+        options = meta.get("options") or []
+        resolvable = _resolvable_values(key)
+        if not options or resolvable is None:
+            continue
+        unknown = [o for o in options if o not in resolvable]
+        if unknown:
+            raise RuntimeError(
+                f"澄清表单 {key} 的候选项 {unknown} 不是后端可解析值"
+                f"（可解析值: {sorted(resolvable)}）（启动中止）"
+            )

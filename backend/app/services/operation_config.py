@@ -76,6 +76,9 @@ class ParamSpec(BaseModel):
     - default: 缺省值（可选参数缺省时填充）
     - aliases: 别名 → 规范值（分隔符/中文口语归一）
     - input / options: 澄清表单形态
+    - min / max: 数值边界（number/integer），取值由 param_spec 校验，越界判非法
+    - max_length: 字符串长度上限（长文本会放大下游资源占用，如水印位图）
+    - ratio_range: 「宽:高」允许的比例区间（aspect_ratio 类参数）
     """
     type: Literal["string", "number", "integer", "enum"] = "string"
     label: str | None = None
@@ -84,11 +87,34 @@ class ParamSpec(BaseModel):
     aliases: dict[str, str] = Field(default_factory=dict)
     input: Literal["text", "select"] = "text"
     options: list[str] = Field(default_factory=list)
+    min_value: float | None = Field(default=None, alias="min")
+    max_value: float | None = Field(default=None, alias="max")
+    max_length: int | None = None
+    ratio_range: list[float] | None = None
 
     @model_validator(mode="after")
     def _enum_requires_values(self) -> "ParamSpec":
         if self.type == "enum" and not self.values:
             raise ValueError("type='enum' 的参数必须提供 values")
+        return self
+
+    @model_validator(mode="after")
+    def _bounds_match_type(self) -> "ParamSpec":
+        """边界声明必须与参数类型匹配，否则校验会静默失效。"""
+        if (self.min_value is not None or self.max_value is not None) \
+                and self.type not in ("number", "integer"):
+            raise ValueError("min/max 仅适用于 number/integer 参数")
+        if self.min_value is not None and self.max_value is not None \
+                and self.min_value > self.max_value:
+            raise ValueError("min 不能大于 max")
+        if self.max_length is not None and (self.type != "string" or self.max_length < 1):
+            raise ValueError("max_length 仅适用于 string 参数且须 >= 1")
+        if self.ratio_range is not None:
+            if self.type != "string" or len(self.ratio_range) != 2 \
+                    or not 0 < self.ratio_range[0] <= self.ratio_range[1]:
+                raise ValueError(
+                    "ratio_range 仅适用于 string 参数且须形如 [min, max]（0 < min <= max）"
+                )
         return self
 
 
@@ -141,6 +167,31 @@ class ImageWatermarkSpec(BaseModel):
         return v
 
 
+class ResolutionSpec(BaseModel):
+    """目标分辨率白名单与硬顶。
+
+    ffmpeg 的 scale 宽高按表达式求值：参数直拼会让「64*64」变成 4096，值里的逗号
+    还能往 -vf 注入滤镜链，故只接受白名单取值。allow_upscale=false 时不放大
+    （目标高于源高度按源高度输出），避免用一个请求换到 8K 级重编码。
+    """
+    allowed: dict[str, int]
+    max_height: int
+    allow_upscale: bool = False
+
+    @model_validator(mode="after")
+    def _allowed_within_max(self) -> "ResolutionSpec":
+        if not self.allowed:
+            raise ValueError("resolution.allowed 不能为空")
+        if self.max_height < 1:
+            raise ValueError("resolution.max_height 必须 >= 1")
+        overflow = {k: v for k, v in self.allowed.items() if v < 1 or v > self.max_height}
+        if overflow:
+            raise ValueError(
+                f"resolution.allowed 超出 max_height={self.max_height}: {overflow}"
+            )
+        return self
+
+
 class FiltersSpec(BaseModel):
     """滤镜表达式模板"""
     overlay_positions: dict[str, str]
@@ -178,6 +229,7 @@ class GlobalsSpec(BaseModel):
     encode_preset: str
     watermark: WatermarkSpec
     image_watermark: ImageWatermarkSpec
+    resolution: ResolutionSpec
     filters: FiltersSpec
     enhance_strength: dict[str, EnhanceStrengthSpec]
     denoise_audio: DenoiseAudioSpec

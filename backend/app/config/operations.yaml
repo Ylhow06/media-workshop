@@ -40,6 +40,17 @@ globals:
     default_scale: 0.2          # 水印宽度占视频宽度的比例
     scale_range: [0.1, 0.5]     # 允许范围 [min, max]
 
+  # ── 目标分辨率白名单 ──────────────────────────────────────────
+  # ffmpeg 的 scale 宽高是表达式参数：「64*64」会被求值成 4096，值里的逗号还能往
+  # -vf 注入滤镜链，故目标分辨率只接受下列白名单取值，不接受任何表达式/拼接串。
+  # allow_upscale=false：目标高度高于源视频时按源高度输出（放大只增加耗时与体积）。
+  resolution:
+    allowed: { "480p": 480, "480": 480, "720p": 720, "720": 720,
+               "1080p": 1080, "1080": 1080, "2k": 1440, "1440p": 1440,
+               "4k": 2160, "2160p": 2160 }
+    max_height: 2160
+    allow_upscale: false
+
   # ── 滤镜表达式模板 ────────────────────────────────────────────
   filters:
     # overlay 位置表达式（{margin} 由 Python 替换）
@@ -105,12 +116,12 @@ operations:
   adjust_resolution:
     inputs: { min: 1, max: 1, kinds: ["video"] }
     output_ext: { rule: "fixed", value: "mp4" }
-    needs_ffprobe: false
+    needs_ffprobe: true      # 需要源高度判断「只降不升」
     needs_pil: false
     params:
       required: ["target_resolution"]
       schema:
-        target_resolution: { type: string, label: 目标分辨率 }
+        target_resolution: { type: string, label: 目标分辨率 }   # 取值见 globals.resolution.allowed
 
   extract_audio:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -127,7 +138,8 @@ operations:
       required: ["text"]
       # 参数契约（v1.3.1 F1）：位置枚举与 overlay_positions 键一致；param_spec 归一化别名
       schema:
-        text: { type: string, label: 水印文字内容 }
+        # max_length 防长文本与大字号一起把水印位图撑爆（位图宽高随字号×字数增长）
+        text: { type: string, label: 水印文字内容, max_length: 200 }
         position:
           type: enum
           label: 水印位置
@@ -143,7 +155,7 @@ operations:
             右下角: bottom_right
             右下: bottom_right
             居中: center
-        font_size: { type: integer, label: 文字大小 }
+        font_size: { type: integer, label: 文字大小, min: 8, max: 200 }
 
   change_speed:
     inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
@@ -153,7 +165,7 @@ operations:
     params:
       required: ["speed"]
       schema:
-        speed: { type: number, label: 倍速 }
+        speed: { type: number, label: 倍速, min: 0.25, max: 4.0 }
 
   rotate:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -169,7 +181,7 @@ operations:
     params:
       required: ["volume"]
       schema:
-        volume: { type: number, label: 音量倍率 }
+        volume: { type: number, label: 音量倍率, min: 0, max: 5.0 }
 
   compress:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -181,7 +193,8 @@ operations:
       any_of: [["quality", "target_size_mb"]]
       schema:
         quality: { type: string, label: 压缩质量 }
-        target_size_mb: { type: number, label: 目标大小(MB) }
+        # 上界对齐上传体积上限：压缩语义下目标大于输入无意义，且码率会随目标膨胀
+        target_size_mb: { type: number, label: 目标大小(MB), min: 1, max: 200 }
 
   crop:
     inputs: { min: 1, max: 1, kinds: ["video"] }
@@ -191,7 +204,8 @@ operations:
     params:
       required: ["aspect_ratio"]
       schema:
-        aspect_ratio: { type: string, label: 目标宽高比 }
+        # ratio_range 校验「宽:高」比例，顺带排除 h=0 的除零与 0 尺寸裁切
+        aspect_ratio: { type: string, label: 目标宽高比, ratio_range: [0.1, 10] }
 
   reverse:
     inputs: { min: 1, max: 1, kinds: ["video", "audio"] }
@@ -309,7 +323,8 @@ operations:
     params:
       required: ["semitones"]
       schema:
-        semitones: { type: number, label: 变调半音数 }
+        # ±12 半音是单段 atempo（0.5~2.0）的物理上限
+        semitones: { type: integer, label: 变调半音数, min: -12, max: 12 }
 
   # ── v1.2.3：新增操作（1 种）──────────────────────────────────
 
@@ -321,4 +336,4 @@ operations:
     needs_pil: false
     params:
       schema:
-        font_size: { type: integer, label: 文字大小 }
+        font_size: { type: integer, label: 文字大小, min: 8, max: 200 }
