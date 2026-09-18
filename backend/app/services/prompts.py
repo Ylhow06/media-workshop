@@ -1,15 +1,12 @@
 """AI 服务共享层：8 个通用操作工具、系统提示词、响应解析。
 
-v1.3（阶段5）：AI 可见 tool 从 23 个细粒度合并为 8 个通用 tool
-(codec/timeline/transform/overlay/audio_effect/video_enhance/combine/audio_track)。
+AI 可见 tool 为 8 个通用 tool
+(codec/timeline/transform/overlay/audio_effect/video_enhance/combine/audio_track)，
 每个 tool 用 action 枚举区分子操作。AI 返回「tool + action + params」后，
-由 planner 经 tool_mapping.resolve 映射回底层 operation 再落库执行。
+由 planner 经 tool_mapping.resolve 映射回底层 operation 再落库执行；
+执行层（ffmpeg_service 的 23 个 builder）保持不变。
 
-执行层（ffmpeg_service 的 23 个 builder）保持不变。旧 deepseek/agnes service
-（阶段10删除前）仍 import 本文件的 parse_tool_call / TOOLS / SYSTEM_PROMPT，
-故保留这些导出以兼容。
-
-输入/输出引用约定（v1.3 sources 重构，与执行层一致）：
+输入/输出引用约定（与执行层一致）：
 - 每个步骤可带可选 sources 有序数组，元素 {role, ref}，ref 顺序即传给 builder 的输入顺序。
 - ref：upN = 第 N 个上传文件（0 起，与用户消息"i: 文件名"行号一致）；stepK = 第 K 步输出。
 - 多输入操作（combine / overlay 多输入 / audio_track）必须用 sources 列出全部输入。

@@ -438,8 +438,8 @@ async def _build_reverse_segmented(
       5. 合并倒放无声视频 + 倒放音频 → 最终 output_path
 
     无音轨视频仅走 1+2+3，concat 直接输出到 output_path。
-    拆分原因：旧实现将 -ss seek 与 reverse 放同一命令会读串到文件末尾，
-    导致各段内容错乱，故拆成两步执行。
+    拆分原因：-ss seek 与 reverse 放同一命令会读串到文件末尾，导致各段内容错乱，
+    故拆成两步执行。
 
     Returns:
         (commands: list[list[str]], temp_files: list[str])
@@ -642,7 +642,7 @@ async def _build_add_image_watermark(
     if detect_kind(image_path) != "image":
         raise ValueError(f"add_image_watermark 第二输入非图片文件: {image_path}")
 
-    # v1.3.1 F1：位置经 param_spec 读取（schema 默认/别名归一；非法值抛错，不静默回退）
+    # 位置经 param_spec 读取（schema 默认/别名归一；非法值抛错，不静默回退）
     position = param_spec.get_value(
         "add_image_watermark", params, "position", default="bottom_right"
     )

@@ -17,19 +17,19 @@ Page({
     statusText: '',
     resultInfo: '',
     resultExt: '',
-    resultExpired: false,      // v1.2.4：结果文件是否已过期
+    resultExpired: false,
     errorMessage: '',
-    // v1.2.4：继续处理"基础文件上下文"（做法 Y：不加假本地路径）
+    // 继续处理"基础文件上下文"（只存服务端可用的引用，不构造假本地路径）
     baseTaskId: '',            // 旧任务 task_id（reuse 目标）
     baseResultName: '',        // 结果文件名（用于展示"基于上次结果"提示）
     canReuse: false,           // 是否处于"继续处理"状态（提交走 reuse）
-    // v1.2.2：首页示例标签（精选 + 分类分组，来自 constants）
+    // 首页示例标签（精选 + 分类分组，来自 constants）
     featuredTags: constants.FEATURED_TAGS,
     tagGroups: constants.TAG_GROUPS,
     showTagPanel: false,
     pollTimer: null,
     audioCtx: null,
-    // v1.2.1 内联音频播放器状态
+    // 内联音频播放器状态
     audioExpandedId: null,    // 当前展开播放器的文件 id（null = 未展开）
     audioPaused: false,       // 是否暂停
     audioCurrentTime: 0,      // 当前播放位置（秒）
@@ -47,7 +47,7 @@ Page({
     clarifyRemaining: 0,       // 还剩几次补充机会（后端返回）
     showTerminatePopup: false,
     terminateMessage: '',      // 终止原因提示（含改写方向）
-    terminateSpent: 0          // 本次提交链路累计消耗的积分
+    terminateSpent: 0          // 提交链路累计消耗的积分（含多轮澄清）
   },
 
   chooseFile() {
@@ -138,7 +138,7 @@ Page({
     this.setData({ files });  // 合并/拼接顺序 = 数组顺序
   },
 
-  // ── v1.2.1 新增：点击文件预览（图片/视频/音频）────────────────
+  // ── 点击文件预览（图片/视频/音频）────────────────
   previewFileItem(e) {
     const id = e.currentTarget.dataset.id;
     const file = this.data.files.find(f => f.id === id);
@@ -161,7 +161,7 @@ Page({
     }
   },
 
-  // ── v1.2.1：内联音频播放器（支持进度跳转 / 暂停 / 停止）────────
+  // ── 内联音频播放器（支持进度跳转 / 暂停 / 停止）────────
 
   /** 打开某音频文件的内联播放器并播放；再次点击同一文件则切换播放/暂停 */
   openAudioPlayer(file) {
@@ -293,7 +293,7 @@ Page({
     this.checkCanSubmit();
   },
 
-  // ── v1.2.2 标签分类面板 ──
+  // ── 标签分类面板 ──
   openTagPanel() {
     this.setData({ showTagPanel: true });
   },
@@ -303,7 +303,7 @@ Page({
   },
 
   checkCanSubmit() {
-    // v1.2.4：继续处理状态下结果文件在服务器端，files 可为空，有描述即可提交
+    // 继续处理状态下结果文件在服务器端，files 可为空，有描述即可提交
     if (this.data.canReuse) {
       this.setData({ canSubmit: !!this.data.description.trim() });
       return;
@@ -400,7 +400,7 @@ Page({
     const fileIds = ctx.fileIds || [];
     const history = [];                 // 已累积澄清问答，发给后端作上下文
     let round = 0;                      // 已完成的澄清轮数
-    let spentTotal = 0;                 // 本次提交链路累计消耗的积分
+    let spentTotal = 0;                 // 提交链路累计消耗的积分（含多轮澄清）
     let lastAnswers = [];               // 上一轮提交的答案（后端据此判「是否提供有效信息」）
     let taskCreated = false;
     this._clarifyResolve = null;
@@ -458,7 +458,7 @@ Page({
       }
 
       if (!this._proceedCreate) {
-        // plan 取消 / 澄清取消 → 清理本次孤儿上传
+        // plan 取消 / 澄清取消 → 清理孤儿上传
         await this.cleanupUploadedFiles(fileIds);
         this.setData({ processing: false });
         return;
@@ -579,7 +579,7 @@ Page({
 
 
 
-  // v1.2.4：点击「继续处理」— 清空描述/files，进入继续处理状态
+  // 点击「继续处理」：清空描述/files，进入继续处理状态
   continueProcess() {
     this.stopAudio();
     this.setData({
@@ -598,7 +598,7 @@ Page({
     wx.pageScrollTo({ scrollTop: 0 });
   },
 
-  // v1.2.4：放弃继续处理，回到普通提交状态
+  // 放弃继续处理，回到普通提交状态
   resetReuse() {
     this.setData({ canReuse: false, baseTaskId: '', baseResultName: '' });
     this.checkCanSubmit();
@@ -645,7 +645,7 @@ Page({
         this.setData({ status: res.status, statusText: this.getStageText(res) });
         if (res.status === 'success') {
           clearInterval(this.pollTimer);
-          // v1.2.4：结果文件名 + 大小
+          // 结果文件名 + 大小（用于结果区展示）
           const resultName = res.result_filename || '';
           this.setData({
             processing: false,
@@ -654,7 +654,7 @@ Page({
               : `结果大小: ${this.formatSize(res.result_size)}`,
             resultExt: res.result_ext || '',
             resultExpired: res.result_expired || false,
-            // v1.2.4：存"基础文件上下文"，供「继续处理」使用
+            // 存"基础文件上下文"，供「继续处理」使用
             baseTaskId: taskId,
             baseResultName: resultName,
             canReuse: false,
@@ -676,7 +676,7 @@ Page({
       failed: '处理失败'
     };
     let text = map[res.status] || '处理中';
-    // v1.3：多步任务显示步骤进度
+    // 多步任务显示步骤进度
     if (res.status === 'processing' && res.total_steps && res.total_steps > 1) {
       text = '正在处理第 ' + (res.current_step || 1) + ' / ' + res.total_steps + ' 步';
     }
@@ -721,7 +721,7 @@ Page({
     return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
   },
 
-  // v1.2.4：从历史记录跳转"继续处理"时，进入基于结果继续处理状态
+  // 从历史记录跳转"继续处理"时，进入基于结果继续处理状态
   onShow() {
     const pending = app.globalData.pendingReuse;
     if (pending && pending.baseTaskId) {

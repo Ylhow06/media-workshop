@@ -1,4 +1,4 @@
-"""通用 tool → 底层 operation 映射测试（v1.3 / 阶段5；v1.3 sources 重构）。
+"""通用 tool → 底层 operation 映射测试。
 
 关注点：
 - 模块加载即校验 23 个 operation 全覆盖（validate_coverage fail-fast）

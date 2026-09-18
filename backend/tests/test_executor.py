@@ -1,4 +1,4 @@
-"""管线执行器测试（v1.3 / 阶段3）。
+"""管线执行器测试。
 
 关注点：
 - 单步 plan 退化为等价现有流程（成功、result_path、current_step）
@@ -132,7 +132,7 @@ class TestExecutorLoop:
         assert captured[0][0][0].endswith("input.mp4")
         # 第 2 步：输入 = 第 1 步输出路径（sources 引用 step0 被解析）
         assert captured[1][0][0] == captured[0][3]
-        # v1.3 sources：中间步输出到 RESULT_DIR/{task_id}/step1，末步输出 {task_id}
+        # 中间步输出到 RESULT_DIR/{task_id}/step1，末步输出 {task_id}（sources 引用依赖该布局）
         assert captured[0][1] == "step1"
         assert captured[0][3].endswith(f"{task_id}/step1.mp4")
         assert captured[1][1] == task_id
@@ -142,7 +142,7 @@ class TestExecutorLoop:
         assert task.status == "success"
         assert task.current_step == 2
         assert task.result_path == captured[1][3]
-        # v1.3 修复：ffmpeg_command 完整保留每步命令（换行分隔），而非只留最后一步
+        # ffmpeg_command 完整保留每步命令（换行分隔），供详情页回放全链路
         assert task.ffmpeg_command is not None
         assert "\n" in task.ffmpeg_command
         cmd_lines = task.ffmpeg_command.split("\n")

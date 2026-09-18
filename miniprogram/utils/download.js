@@ -78,7 +78,7 @@ function hitCache(taskId, resultExt) {
   }
 }
 
-/** 先清过期文件，再按总量/文件数淘汰最旧；protectPath 为本次待写入的文件，不参与淘汰 */
+/** 先清过期文件，再按总量/文件数淘汰最旧；protectPath 为调用方即将写入的文件，不参与淘汰 */
 function pruneCache(protectPath) {
   try {
     const fs = wx.getFileSystemManager();

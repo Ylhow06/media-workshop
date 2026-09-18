@@ -82,7 +82,7 @@ Page({
       }));
       // 所有输入文件大小总和
       const totalSize = (files || []).reduce((sum, f) => sum + (f.file_size || 0), 0);
-      // v1.3：多步任务步骤进度（仅 processing 且多步时展示）
+      // 多步任务步骤进度（仅 processing 且多步时展示）
       let stepText = '';
       if (detail.status === 'processing' && detail.total_steps && detail.total_steps > 1) {
         stepText = '正在处理第 ' + (detail.current_step || 1) + ' / ' + detail.total_steps + ' 步';
@@ -170,7 +170,7 @@ Page({
     });
   },
 
-  // v1.2.4：历史记录继续处理 — 跳到首页并进入"基于结果继续处理"状态
+  // 从历史记录跳转「继续处理」：跳到首页并进入"基于结果继续处理"状态
   continueProcess(e) {
     const taskId = e.currentTarget.dataset.id;
     const task = this.data.tasks.find(t => t.task_id === taskId);

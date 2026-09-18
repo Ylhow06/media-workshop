@@ -1,6 +1,6 @@
 """通用 tool → 底层 operation 的映射 + 参数过滤。
 
-AI 可见的 tool 从 23 个细粒度合并为 8 个通用 tool（prompts.TOOLS）。
+AI 可见 tool 为 8 个通用 tool（prompts.TOOLS）。
 本模块在 planner 拆 plan 时，把 AI 返回的「通用 tool + action + params」解析回
 底层 operation 与「按 action 白名单过滤后的 params」；sources 的规范化/校验
 统一委托 source_resolver（错误以 SourceError 子类抛出）。

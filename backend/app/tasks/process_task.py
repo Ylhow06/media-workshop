@@ -140,7 +140,7 @@ async def process_media_task(ctx, task_id: str):
             db, task.user_id, provider_spec, task_id=task.task_id
         )
 
-        # 获取 plan：优先采用 create 阶段落库的「预检确认快照」；
+        # 获取 plan：优先采用创建时落库的「预检确认快照」；
         # 无快照或快照校验失败 → 回退 AI 拆解（瞬时失败重试 1 次）
         steps = _load_confirmed_steps(task)
         if steps is not None:

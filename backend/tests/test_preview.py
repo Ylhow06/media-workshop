@@ -46,7 +46,7 @@ class TestPreviewPlan:
 
     @pytest.mark.asyncio
     async def test_filenames_forwarded_to_llm(self):
-        """v1.3(甲)：预检前已上传 → filenames 写入用户消息，LLM 读到真实文件名，
+        """预检前已上传 → filenames 写入用户消息，LLM 读到真实文件名，
         避免追问'处理哪个文件/文件格式'等可由文件列表回答的问题。"""
         from app.services.planner import preview_plan
         mock_cc = AsyncMock(return_value=_mock_result(_tool_call("preview_response", {
@@ -145,7 +145,7 @@ async def test_plan_operation_no_correction_when_unsupported():
     assert mc.call_count == 1
 
 
-# ─── 缺必填参数自动澄清（v1.3.0：operations.yaml 元数据拦截） ───
+# ─── 缺必填参数自动澄清（operations.yaml 元数据拦截） ───
 
 
 @pytest.mark.asyncio
@@ -208,7 +208,7 @@ async def test_preview_plan_top_level_sources_merged():
     assert [s["role"] for s in step["sources"]] == ["video", "image"]
 
 
-# ─── "拼接开倍速"死循环澄清回归（v1.3.0） ───
+# ─── "拼接开倍速"死循环澄清回归 ───
 
 
 @pytest.mark.asyncio
