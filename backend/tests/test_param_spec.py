@@ -181,6 +181,25 @@ class TestTargetHeight:
             resolve_target_height(raw)
 
 
+class TestParamEcho:
+    """错误文案回显：超长非法值必须截断（文案会落库并回灌 replan 提示词）。"""
+
+    def test_long_invalid_value_truncated(self):
+        with pytest.raises(InvalidParamError) as err:
+            get_value("change_speed", {"speed": "x" * 1000}, "speed")
+        message = str(err.value)
+        assert "已截断" in message
+        assert len(message) < 300
+
+    def test_target_resolution_length_limit(self):
+        """白名单校验之外再加长度上限：超长串在 preview 期即判非法"""
+        with pytest.raises(InvalidParamError, match="长度超出上限"):
+            normalize("adjust_resolution", {"target_resolution": "720p" + "x" * 20})
+        assert normalize("adjust_resolution", {"target_resolution": "1080p"}) == {
+            "target_resolution": "1080p"
+        }
+
+
 class TestResolveIntegration:
     def test_image_watermark_position_normalized_through_resolve(self):
         """预检/AI 拆解两条路径都经 tool_mapping.resolve → 落库即规范值（C1）"""

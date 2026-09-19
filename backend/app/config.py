@@ -93,6 +93,14 @@ class Settings:
     # 执行前澄清的最大轮数：达到上限仍缺参则终止本次提交，提示用户改写描述。
     # 追问无果必须有终点，否则前端会无限循环追问同一参数并持续计费。
     MAX_CLARIFY_ROUNDS: int = int(os.getenv("MAX_CLARIFY_ROUNDS", "5"))
+
+    # 用户可控文本的长度上限（提示词注入加固）。
+    # 描述与澄清答案是指令/意图的载体，超限直接拒绝；文件名只作展示与模型上下文，
+    # 超限截断（见 text_guard.sanitize_filename）。上限同时约束单次请求的提示词体量。
+    MAX_DESCRIPTION_CHARS: int = int(os.getenv("MAX_DESCRIPTION_CHARS", "2000"))
+    MAX_FILENAME_CHARS: int = int(os.getenv("MAX_FILENAME_CHARS", "128"))
+    MAX_CLARIFY_ITEMS: int = int(os.getenv("MAX_CLARIFY_ITEMS", "20"))
+    MAX_CLARIFY_ANSWER_CHARS: int = int(os.getenv("MAX_CLARIFY_ANSWER_CHARS", "500"))
     # 同一必填参数被重复追问的次数上限：达到即判「无效澄清」终止（不再调用 LLM）
     MAX_SAME_PARAM_ASKS: int = int(os.getenv("MAX_SAME_PARAM_ASKS", "3"))
 

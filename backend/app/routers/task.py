@@ -28,10 +28,46 @@ from app.schemas.task import (
 from app.middleware.jwt_auth import get_current_user, require_agreement
 from app.tasks import get_arq_pool
 from app.services.ffmpeg_service import detect_kind
-from app.services import credit_service
+from app.services import credit_service, text_guard
 from app.services.plan_store import store_plan, total_steps as plan_total_steps
 from app.services.planner import preview_plan
 from app.services.provider_resolver import resolve_effective
+
+
+def _ensure_text_limit(label: str, value, limit: int) -> None:
+    """文本入参限长：超限返回 422（文案含上限与当前长度）。
+
+    不用 pydantic 的 max_length：其校验失败响应体的 detail 是**数组**，而小程序统一按
+    `(e && e.detail) || '默认文案'` 展示，数组会渲染成无意义内容。
+    """
+    if isinstance(value, str) and len(value) > limit:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{label}过长（上限 {limit} 字符），当前 {len(value)} 字符",
+        )
+
+
+def _ensure_clarify_items(items: list[dict] | None, label: str) -> None:
+    """澄清条目限长：条数与单条文本都受限，避免多轮澄清把提示词逐轮放大。
+
+    Args:
+        items: `clarify_history` 或 `last_answers`（结构相同：{key, question, answer}）。
+        label: 报错文案里的来源名。
+    """
+    if not items:
+        return
+    if len(items) > settings.MAX_CLARIFY_ITEMS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"{label}条数过多（上限 {settings.MAX_CLARIFY_ITEMS} 条）",
+        )
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        for key, field_label in (("question", "问题"), ("answer", "回答")):
+            _ensure_text_limit(
+                f"澄清{field_label}", entry.get(key), settings.MAX_CLARIFY_ANSWER_CHARS
+            )
 
 
 def _path_normalize(p: str) -> str:
@@ -180,6 +216,11 @@ async def preview_task(
         预检本身也是一次 LLM 调用，按生效模型的倍率扣分；生效模型与本次消耗随响应
         回报，前端据此提示降级、累加澄清消耗。
     """
+    # 用户可控文本先限长：超长描述/澄清记录会放大提示词体量与模型成本
+    _ensure_text_limit("任务描述", req.description, settings.MAX_DESCRIPTION_CHARS)
+    _ensure_clarify_items(req.clarify_history, "澄清记录")
+    _ensure_clarify_items(req.last_answers, "本轮澄清")
+
     # 选模型唯一入口 provider_resolver，统一含积分闸门（余额不足降级默认免费）
     resolution = resolve_effective(user)
     spec = resolution.spec
@@ -228,6 +269,8 @@ async def create_task(
         模型解析统一含积分闸门：余额不足时降级默认免费模型（仍非 None 放行），
         仅当连默认免费模型都不可用时返回 None → 503。响应回报实际生效的模型。
     """
+    _ensure_text_limit("任务描述", req.description, settings.MAX_DESCRIPTION_CHARS)
+
     # 1. 服务可用性校验（选模型唯一入口 provider_resolver）
     resolution = resolve_effective(user)
     if resolution.spec is None:
@@ -252,7 +295,8 @@ async def create_task(
     task = Task(
         user_id=user.id,
         task_id=task_id,
-        original_filename=req.original_filename or resolved[0][1],
+        # 客户端直传的文件名只用于展示与模型上下文，落库前净化（换行会伪造提示词结构）
+        original_filename=text_guard.sanitize_filename(req.original_filename or resolved[0][1]),
         file_size=resolved[0][2],
         input_path=resolved[0][0],   # 主文件（seq 0），兼容现有查询
         task_description=req.description,
@@ -444,6 +488,8 @@ async def reuse_task(
     Raises:
         HTTPException: 400 base_file_id 缺失或对应文件不存在；其余见 _load_reusable_task。
     """
+    _ensure_text_limit("任务描述", req.description, settings.MAX_DESCRIPTION_CHARS)
+
     # 1. 服务可用性校验（选模型唯一入口 provider_resolver）
     resolution = resolve_effective(user)
     if resolution.spec is None:

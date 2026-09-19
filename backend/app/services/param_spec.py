@@ -21,6 +21,7 @@
 import logging
 import math
 
+from app.services import text_guard
 from app.services.operation_config import ops_config
 
 logger = logging.getLogger(__name__)
@@ -72,9 +73,18 @@ def _range_text(lo: float | None, hi: float | None) -> str:
     return f"<= {hi:g}"
 
 
+def _echo(value) -> str:
+    """非法值回显：截断到固定长度。
+
+    错误文案会写入 task.error_message 并回灌 replan 提示词，超长原文会被反复
+    放大（既是注入载体也是请求体放大器），故统一截断。
+    """
+    return text_guard.clip(repr(value), text_guard.PARAM_ECHO_LIMIT)
+
+
 def _invalid_number(operation: str, key: str, p, value, reason: str) -> InvalidParamError:
     return InvalidParamError(
-        f"{operation} 参数 {_label(key, p)} 非法: {value!r}（{reason}）"
+        f"{operation} 参数 {_label(key, p)} 非法: {_echo(value)}（{reason}）"
     )
 
 
@@ -108,7 +118,8 @@ def _parse_ratio(operation: str, key: str, p, raw) -> tuple[int, int]:
     """解析「宽:高」并校验比例区间（宽高须为正整数，排除 h=0 的除零与 0 尺寸裁切）。"""
     if not isinstance(raw, str) or raw.count(":") != 1:
         raise InvalidParamError(
-            f"{operation} 参数 {_label(key, p)} 非法: {raw!r}（应为「宽:高」，如 16:9）"
+            f"{operation} 参数 {_label(key, p)} 非法: {_echo(raw)}"
+            f"（应为「宽:高」，如 16:9）"
         )
     w_text, h_text = raw.split(":")
     try:
@@ -122,7 +133,7 @@ def _parse_ratio(operation: str, key: str, p, raw) -> tuple[int, int]:
     if not lo <= ratio <= hi:
         raise InvalidParamError(
             f"{operation} 参数 {_label(key, p)} 比例 {ratio:g} 超出允许范围"
-            f"（{lo:g} ~ {hi:g}），当前: {raw}"
+            f"（{lo:g} ~ {hi:g}），当前: {_echo(raw)}"
         )
     return w, h
 
@@ -157,7 +168,7 @@ def resolve_target_height(raw) -> int:
     height = spec.allowed.get(text.strip().lower()) if isinstance(text, str) else None
     if height is None:
         raise InvalidParamError(
-            f"adjust_resolution 参数 目标分辨率 非法: {raw!r}"
+            f"adjust_resolution 参数 目标分辨率 非法: {_echo(raw)}"
             f"（可选值: {sorted(spec.allowed)}）"
         )
     return height
