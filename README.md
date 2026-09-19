@@ -11,7 +11,7 @@
 <p align="center">
   <a href="#快速开始"><img src="https://img.shields.io/badge/快速开始-1677FF?style=for-the-badge" alt="Quick Start" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3DA639?style=for-the-badge" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/version-v1.3.2-blue?style=for-the-badge" alt="Version v1.3.2" />
+  <img src="https://img.shields.io/badge/version-v1.3.3-blue?style=for-the-badge" alt="Version v1.3.3" />
 </p>
 
 <p align="center">
@@ -287,7 +287,7 @@ media-workshop/
 └── LICENSE
 ```
 
-`docs/` 目录包含：需求文档与开发文档（v1.0 ~ v1.3.2 全版本）、`服务启动与部署文档.md`（Windows 本地 / CentOS 生产 / Docker 三套环境）、`代码注释规范.md`、`协议与应用版本更新指南.md`、`未来能力设想.md`。
+`docs/` 目录包含：需求文档与开发文档（v1.0 ~ v1.3.3 全版本）、`服务启动与部署文档.md`（Windows 本地 / CentOS 生产 / Docker 三套环境）、`代码注释规范.md`、`协议与应用版本更新指南.md`、`未来能力设想.md`。
 
 ## 技术栈
 

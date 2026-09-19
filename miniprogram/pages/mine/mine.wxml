@@ -116,7 +116,7 @@
     <text class="footer-divider">|</text>
     <text bindtap="goPrivacy">《隐私协议》</text>
   </view>
-  <text class="footer-version">v1.3.2</text>
+  <text class="footer-version">v1.3.3</text>
 
   <!-- 关于我们弹窗 -->
   <view class="about-overlay" wx:if="{{showAbout}}" bindtap="closeAbout">

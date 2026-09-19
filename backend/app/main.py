@@ -94,7 +94,7 @@ _title = "言影智剪 API"
 
 app = FastAPI(
     title=_title,
-    version="1.3.2",
+    version="1.3.3",
     docs_url=None,  # 手动注册以替换 CDN（jsdelivr 国内被墙）
     redoc_url="/redoc" if enable_docs else None,
     openapi_url=_openapi_url,
